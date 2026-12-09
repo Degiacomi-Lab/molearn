@@ -1043,7 +1043,7 @@ class MolearnAnalysis:
         env.libs.topology.read(file="$(LIB)/top_heav.lib")
         env.libs.parameters.read(file="$(LIB)/par.lib")
         mdl = complete_pdb(env, "tmp.pdb")
-        atmsel = Selection(mdl.chains[0])
+        atmsel = Selection(mdl)
         score = atmsel.assess_dope()
         return score
 
