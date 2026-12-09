@@ -47,6 +47,7 @@ except ImportError as e:
 from ..data import PDBData
 
 from ..utils import as_numpy
+from .path import pullback_step_lengths
 from tqdm import tqdm
 import warnings
 
@@ -1151,6 +1152,49 @@ class MolearnAnalysis:
         for k, v in bond_lengths_dict['decoded_bondlen'].items():
             self.surfaces[k] = v.mean(axis=0).reshape(self.n_samples, self.n_samples)
             self.surfaces[k+'_std'] = v.std(axis=0).reshape(self.n_samples, self.n_samples)
+
+    def scan_pullback_lengths(self, key="Pullback_speed"):
+        """Evaluate the structural change between neighbouring points of the latent grid.
+
+        The length of the step between two neighbouring grid points is the
+        dRMSD (in Angstrom) between the structures decoded at them, see
+        :func:`pullback_step_lengths <molearn.analysis.path.pullback_step_lengths>`.
+        The lengths are kept in :attr:`step_lengths`, in the format
+        :func:`get_path <molearn.analysis.path.get_path>` expects. The mean
+        ratio between the length of the steps leaving a grid point and the
+        latent space distance they cover (Angstrom per latent space unit) is
+        stored under ``key`` within :attr:`surfaces`.
+
+        :param key: Cache key for the resulting surface.
+        :returns: Tuple ``(step_lengths, xvals, yvals)`` with ``step_lengths``
+            shaped ``(samples, samples, 4)`` and indexed as ``step_lengths[x, y]``
+            (unlike the surfaces, indexed as ``[y, x]``).
+        :raises ValueError: If the latent grid has not been initialised.
+        """
+        if "grid" not in self._encoded:
+            raise ValueError("Call MolearnAnalysis.setup_grid before scanning pull-back lengths")
+
+        expected_shape = (self.n_samples, self.n_samples, 4)
+        if key not in self.surfaces or not hasattr(self, "step_lengths") or self.step_lengths.shape != expected_shape:
+            self.step_lengths = pullback_step_lengths(self.xvals, self.yvals, self.network,
+                                                      stdval=float(self.stdval), n_atoms=self.n_atoms,
+                                                      batch_size=self.batch_size)
+
+            # latent space distance covered by each of the four steps stored per grid point
+            dx = abs(self.xvals[1] - self.xvals[0])
+            dy = abs(self.yvals[1] - self.yvals[0])
+            covered = np.array([dx, dy, np.hypot(dx, dy), np.hypot(dx, dy)])
+            speed = self.step_lengths / covered
+
+            # the last grid point has no step stored: it takes the value of its neighbour
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", category=RuntimeWarning)
+                surface = np.nanmean(speed, axis=2)
+
+            surface[-1, -1] = surface[-2, -1]
+            self.surfaces[key] = surface.T
+
+        return self.step_lengths, self.xvals, self.yvals
 
     def scan_custom(self, fct, params, key):
         """Evaluate a user-defined metric over the latent grid.

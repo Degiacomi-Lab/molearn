@@ -99,7 +99,7 @@ class MolearnGUI:
 
         try:
             crd = self.get_samples(self.mybox.value, self.samplebox.value, self.drop_path.value,
-                                   self.slider_steepness.value, self.drop_prefer.value)
+                                   self.slider_steepness.value, self.drop_prefer.value, self.drop_length.value)
         except ValueError:
             # no valid path can be defined: nothing to show, and nothing to save
             crd = np.empty((0, 2))
@@ -153,7 +153,22 @@ class MolearnGUI:
 
         self.update_trails()    
         
-    def get_samples(self, mybox, samplebox, path, steepness=2.0, prefer="low"):
+    def grid_step_lengths(self):
+        '''
+        :return: structural change (dRMSD) associated with the steps between neighbouring cells of the grid of the surface. It is calculated the first time it is requested.
+        '''
+
+        with self.output:
+            print("calculating pull-back lengths on the grid...")
+
+        try:
+            step_lengths = self.MA.scan_pullback_lengths()[0]
+        finally:
+            self.output.clear_output()
+
+        return step_lengths
+
+    def get_samples(self, mybox, samplebox, path, steepness=2.0, prefer="low", length="latent"):
         '''
         provide a trail of point between list of waypoints, either connected
         on a straight line, along the decoder pull-back arc length, or via a
@@ -164,6 +179,7 @@ class MolearnGUI:
         :param str path: how waypoints are connected, either "Euclidean", "Pull-back" or "A*"
         :param float steepness: only used by A*, how much a path should deviate from the shortest route to cross favourable regions of the surface
         :param str prefer: only used by A*, "low" if paths should follow low values of the surface, "high" if they should follow high ones
+        :param str length: only used by A*, how the length of a path is measured. "latent" for distances in the latent space, "pull-back" for the structural change (dRMSD between the structures decoded at consecutive grid cells). With "pull-back" and a steepness of 0, the path approximates a geodesic of the pull-back metric of the decoder.
         :return: Nx2 array of latent space coordinates (empty if there are no waypoints)
         :raises ValueError: if the waypoints, the sampling, or the path cannot be defined
         '''
@@ -181,17 +197,24 @@ class MolearnGUI:
             # connect points via A*
             try:
                 landscape = self.latent.data[0].z
+                if length == "pull-back":
+                    step_lengths = self.grid_step_lengths()
+                else:
+                    step_lengths = None
+
                 crd = get_path_aggregate(crd, np.asarray(landscape).T, self.MA.xvals, self.MA.yvals,
-                                         steepness=steepness, prefer=prefer)
+                                         steepness=steepness, prefer=prefer, step_lengths=step_lengths)
             except Exception as e:
                 raise ValueError(f"Cannot define sampling points: path finding failed. {e}") from e
 
         elif path == "Pull-back":
             # connect points along the decoder pull-back arc length
             try:
+                # the decoder may return more atoms than the molecule has: only those of the molecule are considered
                 crd = pullback_oversample(crd, int(samplebox),
                                           network=self.MA.network,
-                                          stdval=self.MA.stdval)
+                                          stdval=self.MA.stdval,
+                                          n_atoms=self.MA.n_atoms)
             except Exception as e:
                 raise ValueError(f"Cannot define sampling points: pullback_oversample failed. {e}") from e
 
@@ -204,13 +227,13 @@ class MolearnGUI:
 
         return crd
         
-    def interact_3D(self, mybox, samplebox, path, steepness, prefer):
+    def interact_3D(self, mybox, samplebox, path, steepness, prefer, length):
         '''
         generate and display proteins according to latent space trail
         ''' 
 
         try:
-            crd = self.get_samples(mybox, samplebox, path, steepness, prefer)
+            crd = self.get_samples(mybox, samplebox, path, steepness, prefer, length)
         except ValueError:
             crd = np.empty((0, 2))
 
@@ -326,21 +349,27 @@ class MolearnGUI:
         control way paths are looked for
         '''
         
-        # sampling only applies to interpolations, steepness and preference only to A*
+        # sampling only applies to interpolations; steepness, preference and length measure only to A*
         if change.new == "A*":
             self.samplebox.disabled = True
             self.slider_steepness.disabled = False
             self.drop_prefer.disabled = False
+            # the pull-back metric requires a network
+            if self.MA is None:
+                self.drop_length.disabled = True
+            else:
+                self.drop_length.disabled = False
         else:
             self.samplebox.disabled = False
             self.slider_steepness.disabled = True
             self.drop_prefer.disabled = True
+            self.drop_length.disabled = True
             
         self.update_trails()
 
     def path_settings_event(self, change):
         '''
-        update trails upon change of the A* settings (steepness, and preference for low or high values)
+        update trails upon change of the A* settings (steepness, preference for low or high values, and measure of length)
         '''
 
         self.update_trails()
@@ -381,7 +410,7 @@ class MolearnGUI:
 
             try:
                 crd = self.get_samples(self.mybox.value, self.samplebox.value, self.drop_path.value,
-                                       self.slider_steepness.value, self.drop_prefer.value)
+                                       self.slider_steepness.value, self.drop_prefer.value, self.drop_length.value)
             except ValueError:
                 crd = np.empty((0, 2))
 
@@ -553,6 +582,16 @@ class MolearnGUI:
 
         self.drop_prefer.observe(self.path_settings_event, names='value')
 
+        # A* settings: whether the length of a path is measured in the latent space, or as structural change
+        self.drop_length = widgets.Dropdown(
+            options=[("latent distance", "latent"), ("pull-back (dRMSD)", "pull-back")],
+            value="latent",
+            description='length:',
+            disabled=True,
+            layout=Layout(flex='1 1 0%', width='auto'))
+
+        self.drop_length.observe(self.path_settings_event, names='value')
+
         # text box holding current coordinates
         self.mybox = widgets.Textarea(placeholder='coordinates',
                                  description='crds:',
@@ -683,13 +722,14 @@ class MolearnGUI:
 
         # 3D protein representation (triggered by update of textbox, sampling box, or pathfinding method)
         self.protein = widgets.interactive_output(self.interact_3D, {'mybox': self.mybox, 'samplebox': self.samplebox, 'path': self.drop_path,
-                                                                     'steepness': self.slider_steepness, 'prefer': self.drop_prefer})
+                                                                     'steepness': self.slider_steepness, 'prefer': self.drop_prefer,
+                                                                     'length': self.drop_length})
      
         ### WIDGETS ARRANGEMENT ###
         
         self.block0 = widgets.VBox([self.fold_datasets, self.range_slider,
                                     self.drop_background, self.drop_path, self.samplebox,
-                                    self.slider_steepness, self.drop_prefer, self.mybox,
+                                    self.slider_steepness, self.drop_prefer, self.drop_length, self.mybox,
                                     self.button_pdb, self.button_save_state, self.button_load_state],
                               layout=Layout(flex='1 1 2', width='auto', border="solid"))
 

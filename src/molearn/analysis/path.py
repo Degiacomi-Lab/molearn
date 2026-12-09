@@ -166,7 +166,75 @@ def _grid_distance(pt1, pt2, dx=1.0, dy=1.0):
     return diagonal * np.hypot(dx, dy) + (nx - diagonal) * dx + (ny - diagonal) * dy
 
     
-def _astar(start_2d, goal_2d, in_graph, steepness=2.0, prefer="low", dx=1.0, dy=1.0):
+# steps for which a length is stored, as (step along the first axis, step along the second axis).
+# A step in the opposite direction has the same length, and is looked up from the cell it leads to.
+_STORED_STEPS = ((1, 0), (0, 1), (1, 1), (1, -1))
+
+
+def _step_length(pt1, pt2, dx=1.0, dy=1.0, step_lengths=None):
+    '''
+    :param pt1: 2D index of a grid cell
+    :param pt2: 2D index of a neighbouring grid cell
+    :param float dx: grid spacing along the first axis
+    :param float dy: grid spacing along the second axis
+    :param numpy.array step_lengths: if None, the length is the distance between the two cells. Otherwise, array with the length of the steps between neighbouring cells (see :func:`get_path`), from which the length is read.
+    :return: length of the step between the two cells
+    '''
+
+    if step_lengths is None:
+        return _grid_distance(pt1, pt2, dx, dy)
+
+    x1, y1 = int(pt1[0]), int(pt1[1])
+    x2, y2 = int(pt2[0]), int(pt2[1])
+
+    # a step is stored at the cell it leaves along the positive direction of the first axis (or of the second, if it stays on the first)
+    if x2 < x1 or (x2 == x1 and y2 < y1):
+        x1, y1, x2, y2 = x2, y2, x1, y1
+
+    k = _STORED_STEPS.index((x2 - x1, y2 - y1))
+    return float(step_lengths[x1, y1, k])
+
+
+def _check_step_lengths(step_lengths, gridshape, dx=1.0, dy=1.0):
+    '''
+    :param numpy.array step_lengths: array with the length of the steps between neighbouring cells (see :func:`get_path`)
+    :param tuple gridshape: shape of the 2D landscape the lengths refer to
+    :param float dx: grid spacing along the first axis
+    :param float dy: grid spacing along the second axis
+    :return: step lengths as an array of floats, and the smallest ratio between the length of a step and the distance between the two cells it connects
+    :raises ValueError: if the shape of the array does not match that of the landscape, or a step between two cells of the grid has no valid length
+    '''
+
+    step_lengths = np.asarray(step_lengths, dtype=float)
+    expected_shape = (gridshape[0], gridshape[1], len(_STORED_STEPS))
+    if step_lengths.shape != expected_shape:
+        raise ValueError(f"step_lengths should have shape {expected_shape}, {step_lengths.shape} found")
+
+    ratios = []
+    for k, (sx, sy) in enumerate(_STORED_STEPS):
+        # cells from which this step leads to a cell within the grid
+        x_end = gridshape[0] - sx
+        if sy < 0:
+            y_start, y_end = -sy, gridshape[1]
+        else:
+            y_start, y_end = 0, gridshape[1] - sy
+
+        lengths = step_lengths[:x_end, y_start:y_end, k]
+        if lengths.size == 0:
+            continue
+
+        if not np.all(np.isfinite(lengths)) or np.any(lengths < 0):
+            raise ValueError("step_lengths should hold a number >=0 for every step between two cells of the grid")
+
+        ratios.append(np.min(lengths) / np.hypot(sx * dx, sy * dy))
+
+    if len(ratios) == 0:
+        return step_lengths, 1.0
+
+    return step_lengths, float(np.min(ratios))
+
+
+def _astar(start_2d, goal_2d, in_graph, steepness=2.0, prefer="low", dx=1.0, dy=1.0, step_lengths=None):
     '''
     A* algorithm, find the lowest cost path connecting two points in a landscape.
 
@@ -176,6 +244,12 @@ def _astar(start_2d, goal_2d, in_graph, steepness=2.0, prefer="low", dx=1.0, dy=
     its length (see :func:`_grid_distance`) times the lowest weight in the
     landscape. This never exceeds the actual cost of reaching the goal, so
     that the path returned is the lowest cost one.
+
+    By default the length of a step is the distance between the two cells.
+    If step lengths are given, they are used instead (see
+    :func:`_step_length`), and the shortest conceivable path to the goal is
+    scaled by the smallest ratio between the length of a step and the
+    distance it covers, so that it still never exceeds the actual cost.
     
     :param start_2d: starting point, as index on the 2D landscape
     :param goal_2d: end point, as index on the 2D landscape
@@ -184,12 +258,18 @@ def _astar(start_2d, goal_2d, in_graph, steepness=2.0, prefer="low", dx=1.0, dy=
     :param str prefer: "low" if the path should follow low values of the landscape (default), "high" if it should follow high ones
     :param float dx: grid spacing along the first axis
     :param float dy: grid spacing along the second axis
+    :param numpy.array step_lengths: if None (default), step lengths are distances on the grid. Otherwise, array with the length of the steps between neighbouring cells (see :func:`get_path`).
     :return: connectivity dictionary (flattened index of each visited cell, pointing at the cell it was reached from), and dictionary of the cost of reaching each visited cell
     '''
     
     weights = _cell_weights(in_graph, steepness, prefer)
     min_weight = np.min(weights)
     graphshape = weights.shape
+
+    if step_lengths is None:
+        min_length_ratio = 1.0
+    else:
+        step_lengths, min_length_ratio = _check_step_lengths(step_lengths, graphshape, dx, dy)
 
     start = int(np.ravel_multi_index(start_2d, graphshape))
     goal = int(np.ravel_multi_index(goal_2d, graphshape))
@@ -215,13 +295,13 @@ def _astar(start_2d, goal_2d, in_graph, steepness=2.0, prefer="low", dx=1.0, dy=
             thenext = int(thenext)
             thenext_2d = np.unravel_index(thenext, graphshape)
 
-            step_length = _grid_distance(current_2d, thenext_2d, dx, dy)
+            step_length = _step_length(current_2d, thenext_2d, dx, dy, step_lengths)
             step_cost = step_length * 0.5 * (weights[current_2d] + weights[thenext_2d])
             new_cost = cost_so_far[current] + step_cost
 
             if (thenext not in cost_so_far) or (new_cost < cost_so_far[thenext]):
                 cost_so_far[thenext] = new_cost
-                h = min_weight * _grid_distance(thenext_2d, goal_2d, dx, dy)
+                h = min_weight * min_length_ratio * _grid_distance(thenext_2d, goal_2d, dx, dy)
                 frontier.put(thenext, new_cost + h)
                 came_from[thenext] = current
 
@@ -260,7 +340,7 @@ def _grid_spacing(vals):
     return float(abs(vals[1] - vals[0]))
 
 
-def get_path(idx_start, idx_end, landscape, xvals, yvals, smooth=3, steepness=2.0, prefer="low"):
+def get_path(idx_start, idx_end, landscape, xvals, yvals, smooth=3, steepness=2.0, prefer="low", step_lengths=None):
     '''
     Find the lowest cost path between two points on a weighted grid.
     The path includes both its start and its end point.
@@ -269,6 +349,14 @@ def get_path(idx_start, idx_end, landscape, xvals, yvals, smooth=3, steepness=2.
     cells it crosses are. Cells are compared via the rank of their value in
     the landscape, so that the same steepness has a comparable effect on
     landscapes with different units, ranges, or extreme values.
+
+    By default the length of a path is measured in the units of the grid
+    axes. If step lengths are given (e.g. the structural change between
+    neighbouring cells, see :func:`pullback_step_lengths`), the length of a
+    path is the sum of those of its steps instead. With steepness 0, the path
+    is then the shortest one among those stepping between neighbouring grid
+    cells, i.e. an approximation of a geodesic limited by the resolution of
+    the grid and by the eight directions a step can take.
     
     :param idx_start: index on a 2D grid, as start point for a path
     :param idx_end: index on a 2D grid, as end point for a path
@@ -278,6 +366,7 @@ def get_path(idx_start, idx_end, landscape, xvals, yvals, smooth=3, steepness=2.
     :param int smooth: size of kernel for running average (must be >=1, default 3)
     :param float steepness: how much a path should deviate from the shortest route to cross favourable cells (must be >=0, default 2). If 0 the shortest path is returned, and the larger the value, the longer the detours accepted.
     :param str prefer: "low" if the path should follow low values of the landscape (default), "high" if it should follow high ones
+    :param numpy.array step_lengths: if None (default), lengths are measured in the units of the grid axes. Otherwise, array of shape (len(xvals), len(yvals), 4), where step_lengths[x, y] holds the length of the steps from cell [x, y] to cells [x+1, y], [x, y+1], [x+1, y+1] and [x+1, y-1]. Steps leading outside the grid are ignored.
     :return: array of 2D coordinates, and array with the value on landscape of the grid cell associated with each
     '''
 
@@ -286,7 +375,7 @@ def get_path(idx_start, idx_end, landscape, xvals, yvals, smooth=3, steepness=2.
 
     # get raw A* data
     mypath, mycost = _astar(idx_start, idx_end, landscape, steepness=steepness, prefer=prefer,
-                            dx=_grid_spacing(xvals), dy=_grid_spacing(yvals))
+                            dx=_grid_spacing(xvals), dy=_grid_spacing(yvals), step_lengths=step_lengths)
 
     idx_flat = int(np.ravel_multi_index(idx_end, landscape.shape))
     if idx_flat not in mypath:
@@ -332,7 +421,7 @@ def get_point_index(crd, xvals, yvals):
     return np.array([my_x, my_y])
 
 
-def get_path_aggregate(crd, landscape, xvals, yvals, input_is_index=False, steepness=2.0, prefer="low"):
+def get_path_aggregate(crd, landscape, xvals, yvals, input_is_index=False, steepness=2.0, prefer="low", step_lengths=None):
     '''
     Create a chain of lowest cost paths via given waypoints.
     The chain starts on the grid cell of the first waypoint, ends on that of
@@ -345,6 +434,7 @@ def get_path_aggregate(crd, landscape, xvals, yvals, input_is_index=False, steep
     :param bool input_is_index: if False, assume crd contains actual coordinates, graph indexing otherwise
     :param float steepness: how much a path should deviate from the shortest route to cross favourable cells (see :func:`get_path`)
     :param str prefer: "low" if the path should follow low values of the landscape (default), "high" if it should follow high ones
+    :param numpy.array step_lengths: if None (default), lengths are measured in the units of the grid axes, otherwise they are the sum of the given lengths of the steps between neighbouring cells (see :func:`get_path`)
     :return: array of 2D coordinates
     '''
     
@@ -362,7 +452,7 @@ def get_path_aggregate(crd, landscape, xvals, yvals, input_is_index=False, steep
             idx_end = crd[i]
         
         crdtmp = get_path(idx_start, idx_end, landscape, xvals, yvals,
-                          steepness=steepness, prefer=prefer)[0]
+                          steepness=steepness, prefer=prefer, step_lengths=step_lengths)[0]
 
         # the start of a path is the end of the previous one
         if i > 1:
@@ -418,6 +508,97 @@ def _decoder_dm_fn(network, n_atoms):
     return h
 
 
+def _decoder_n_atoms(network, latent_dim, device):
+    '''
+    :param network: autoencoder network exposing decode(z)
+    :param int latent_dim: number of dimensions of the latent space
+    :param device: device the network is on
+    :return: number of atoms returned by the decoder
+    '''
+    import torch
+
+    with torch.no_grad():
+        probe = torch.zeros(1, latent_dim, device=device)
+        n_atoms = network.decode(probe).shape[1]
+
+    return n_atoms
+
+
+def pullback_step_lengths(xvals, yvals, network, stdval=1.0, n_atoms=None, batch_size=8):
+    '''
+    Structural change associated with every step between neighbouring cells
+    of a grid in a 2D latent space, i.e. the dRMSD between the structures
+    decoded at the two cells. This is the length the pull-back metric of the
+    decoder assigns to the step, without assuming that the metric is constant
+    along it.
+
+    :param numpy.array xvals: x-axis values of the grid
+    :param numpy.array yvals: y-axis values of the grid
+    :param network: autoencoder network exposing decode(z)
+    :param float stdval: coordinate standardisation scale, so that lengths are in Angstrom of dRMSD
+    :param int n_atoms: number of atoms to take from decoder output. If None, all atoms returned by the decoder are taken. A decoder may return more atoms than the molecule has (e.g. foldingnet), in which case the number of atoms of the molecule should be given.
+    :param int batch_size: number of structures decoded at a time
+    :return: array of shape (len(xvals), len(yvals), 4), usable as step_lengths in :func:`get_path`. Element [x, y] holds the length of the steps from cell [x, y] to cells [x+1, y], [x, y+1], [x+1, y+1] and [x+1, y-1], and NaN for steps leading outside the grid.
+    '''
+    import torch
+
+    if not isinstance(batch_size, (int, np.integer)) or batch_size < 1:
+        raise ValueError("batch_size should be an integer number >=1")
+
+    xvals = np.asarray(xvals, dtype=float)
+    yvals = np.asarray(yvals, dtype=float)
+    nx = len(xvals)
+    ny = len(yvals)
+
+    device = next(network.parameters()).device
+    network.eval()
+    if n_atoms is None:
+        n_atoms = _decoder_n_atoms(network, 2, device)
+
+    h = _decoder_dm_fn(network, n_atoms)
+
+    def distance(features1, features2):
+        return float((features1 - features2).norm()) * float(stdval)
+
+    lengths = np.full((nx, ny, len(_STORED_STEPS)), np.nan)
+
+    # the grid is crossed one column (fixed x) at a time. previous[y] holds the
+    # distance matrix of cell [x-1, y], until cell [x, y+1] is done with it and
+    # that of cell [x, y] takes its place, so that a single column is kept in memory.
+    previous = [None] * ny
+    for x in range(nx):
+        below = None  # distance matrix of cell [x, y-1]
+        for start in range(0, ny, batch_size):
+            y_batch = yvals[start:start+batch_size]
+            crd = np.stack([np.full(len(y_batch), xvals[x]), y_batch], axis=1)
+            with torch.no_grad():
+                batch = h(torch.as_tensor(crd, dtype=torch.float32, device=device))
+
+            for i in range(len(batch)):
+                y = start + i
+                current = batch[i]
+
+                if y > 0:
+                    lengths[x, y-1, 1] = distance(below, current)
+
+                if x > 0:
+                    lengths[x-1, y, 0] = distance(previous[y], current)
+                    if y > 0:
+                        lengths[x-1, y-1, 2] = distance(previous[y-1], current)
+
+                    if y < ny - 1:
+                        lengths[x-1, y+1, 3] = distance(previous[y+1], current)
+
+                if y > 0:
+                    previous[y-1] = below
+
+                below = current
+
+        previous[ny-1] = below
+
+    return lengths
+
+
 def pullback_oversample(crd, pts, network, stdval=1.0, n_atoms=None, n_quad=64):
     '''
     Add extra points between waypoints, spaced by decoder pull-back arc length instead of Euclidean latent distance.
@@ -426,7 +607,7 @@ def pullback_oversample(crd, pts, network, stdval=1.0, n_atoms=None, n_quad=64):
     :param int pts: number of extra points to add in each interval
     :param network: autoencoder network exposing decode(z)
     :param float stdval: coordinate standardisation scale; multiplies arc length so it lands in Angstrom of dRMSD
-    :param int n_atoms: number of atoms to take from decoder output; if None, inferred from a probe decode
+    :param int n_atoms: number of atoms to take from decoder output. If None, all atoms returned by the decoder are taken. A decoder may return more atoms than the molecule has (e.g. foldingnet), in which case the number of atoms of the molecule should be given, so that the extra ones do not contribute to the arc length.
     :param int n_quad: trapezoid nodes for arc length integration
     :return: Mx2 numpy array, with M>=N.
     '''
@@ -437,11 +618,11 @@ def pullback_oversample(crd, pts, network, stdval=1.0, n_atoms=None, n_quad=64):
         from torch.autograd.functional import jvp
 
     device = next(network.parameters()).device
-    if n_atoms is None:
-        probe = torch.zeros(1, crd.shape[1], device=device)
-        n_atoms = network.decode(probe).shape[1]
-    h = _decoder_dm_fn(network, n_atoms)
     network.eval()
+    if n_atoms is None:
+        n_atoms = _decoder_n_atoms(network, crd.shape[1], device)
+
+    h = _decoder_dm_fn(network, n_atoms)
 
     t_dense = torch.linspace(0.0, 1.0, n_quad, device=device)
     out = [crd[0]]

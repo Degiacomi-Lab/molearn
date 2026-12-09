@@ -5,7 +5,7 @@ import heapq
 
 sys.path.insert(0, os.path.join(os.path.dirname(sys.path[0]), "src"))
 from molearn.analysis.path import (_astar, _neighbors, _rank_normalise,
-                                   _cell_weights, _grid_distance, get_path,
+                                   _cell_weights, _grid_distance, _step_length, get_path,
                                    get_path_aggregate, get_point_index)
 
 import numpy as np
@@ -26,11 +26,13 @@ def reference_ranks(landscape):
     return (ranks / (len(flat) - 1)).reshape(landscape.shape)
 
 
-def reference_cost(start, goal, landscape, steepness, prefer="low", dx=1.0, dy=1.0):
+def reference_cost(start, goal, landscape, steepness, prefer="low", dx=1.0, dy=1.0, edge_lengths=None):
     '''
     Lowest cost of a path between two cells, obtained with an independent
     Dijkstra search. A step between two neighbouring cells costs its length,
-    times the mean of exp(steepness * rank) of the two cells.
+    times the mean of exp(steepness * rank) of the two cells. If edge lengths
+    are given (dictionary, pair of cells -> length), they replace the length
+    of the steps.
     '''
     ranks = reference_ranks(landscape)
     if prefer == "high":
@@ -58,7 +60,11 @@ def reference_cost(start, goal, landscape, steepness, prefer="low", dx=1.0, dy=1
                 if x < 0 or y < 0 or x >= weights.shape[0] or y >= weights.shape[1]:
                     continue
 
-                length = np.sqrt((sx * dx)**2 + (sy * dy)**2)
+                if edge_lengths is None:
+                    length = np.sqrt((sx * dx)**2 + (sy * dy)**2)
+                else:
+                    length = edge_lengths[frozenset((cell, (x, y)))]
+
                 new_cost = cost + length * 0.5 * (weights[cell] + weights[x, y])
                 if new_cost < best[x, y]:
                     best[x, y] = new_cost
@@ -230,6 +236,155 @@ class Test_PathSearch(unittest.TestCase):
         self.assertEqual(len(_neighbors([0, 2], (5, 5), flattened=False)), 5)
         with self.assertRaises(ValueError):
             _neighbors([1, 2, 3], (5, 5))
+
+
+def random_edge_lengths(size, seed):
+    '''
+    Length of every step between neighbouring cells of a square grid, between
+    0.2 and 5 times the distance covered. Returned both as a dictionary (pair
+    of cells -> length), and in the array format expected by get_path.
+    '''
+    rng = np.random.default_rng(seed)
+    edges = {}
+    array = np.full((size, size, 4), np.nan)
+    for x in range(size):
+        for y in range(size):
+            for k, (sx, sy) in enumerate(((1, 0), (0, 1), (1, 1), (1, -1))):
+                if x + sx >= size or y + sy < 0 or y + sy >= size:
+                    continue
+
+                length = rng.uniform(0.2, 5.0) * np.hypot(sx, sy)
+                edges[frozenset(((x, y), (x + sx, y + sy)))] = length
+                array[x, y, k] = length
+
+    return edges, array
+
+
+def grid_distances(size, dx=1.0, dy=1.0):
+    '''
+    Distance covered by every step between neighbouring cells, in the array format expected by get_path.
+    '''
+    array = np.zeros((size, size, 4))
+    array[:, :] = [dx, dy, np.hypot(dx, dy), np.hypot(dx, dy)]
+    return array
+
+
+class Test_PathSearchWithStepLengths(unittest.TestCase):
+
+    def setUp(self):
+        self.size = 20
+        self.landscape = random_landscape(self.size, seed=1)
+        self.edges, self.step_lengths = random_edge_lengths(self.size, seed=10)
+        self.start = (2, 3)
+        self.goal = (17, 15)
+
+    def path_cells(self, came_from, goal):
+        cells = [int(np.ravel_multi_index(goal, self.landscape.shape))]
+        while came_from[cells[-1]] != cells[-1]:
+            cells.append(came_from[cells[-1]])
+
+        cells.reverse()
+        return [tuple(int(v) for v in np.unravel_index(c, self.landscape.shape)) for c in cells]
+
+    def test_step_length(self):
+        step_lengths = np.full((3, 3, 4), np.nan)
+        step_lengths[1, 1] = [2.0, 3.0, 4.0, 5.0]
+        step_lengths[0, 1, 0] = 6.0
+        step_lengths[1, 0, 1] = 7.0
+        step_lengths[0, 0, 2] = 8.0
+        step_lengths[0, 2, 3] = 9.0
+        # the eight steps leaving the central cell
+        self.assertEqual(_step_length((1, 1), (2, 1), step_lengths=step_lengths), 2.0)
+        self.assertEqual(_step_length((1, 1), (1, 2), step_lengths=step_lengths), 3.0)
+        self.assertEqual(_step_length((1, 1), (2, 2), step_lengths=step_lengths), 4.0)
+        self.assertEqual(_step_length((1, 1), (2, 0), step_lengths=step_lengths), 5.0)
+        self.assertEqual(_step_length((1, 1), (0, 1), step_lengths=step_lengths), 6.0)
+        self.assertEqual(_step_length((1, 1), (1, 0), step_lengths=step_lengths), 7.0)
+        self.assertEqual(_step_length((1, 1), (0, 0), step_lengths=step_lengths), 8.0)
+        self.assertEqual(_step_length((1, 1), (0, 2), step_lengths=step_lengths), 9.0)
+        # a step has the same length in both directions
+        self.assertEqual(_step_length((2, 0), (1, 1), step_lengths=step_lengths), 5.0)
+        # without step lengths, the length is the distance on the grid
+        self.assertAlmostEqual(_step_length((0, 0), (1, 1), dx=3.0, dy=4.0), 5.0)
+
+    def test_grid_distances_change_nothing(self):
+        for dx, dy in ((1.0, 1.0), (0.3, 1.7)):
+            for steepness in (0.0, 2.0, 6.0):
+                came_from, cost = _astar(self.start, self.goal, self.landscape, steepness=steepness, dx=dx, dy=dy)
+                came_from_s, cost_s = _astar(self.start, self.goal, self.landscape, steepness=steepness, dx=dx, dy=dy,
+                                             step_lengths=grid_distances(self.size, dx, dy))
+                goal = int(np.ravel_multi_index(self.goal, self.landscape.shape))
+                self.assertAlmostEqual(cost[goal], cost_s[goal])
+
+    def test_path_cost_is_optimal(self):
+        goal = int(np.ravel_multi_index(self.goal, self.landscape.shape))
+        for steepness in (0.0, 1.0, 4.0, 8.0):
+            for dx, dy in ((1.0, 1.0), (0.3, 1.7)):
+                came_from, cost = _astar(self.start, self.goal, self.landscape, steepness=steepness,
+                                         dx=dx, dy=dy, step_lengths=self.step_lengths)
+                expected = reference_cost(self.start, self.goal, self.landscape, steepness,
+                                          dx=dx, dy=dy, edge_lengths=self.edges)
+                self.assertAlmostEqual(cost[goal], expected, places=8)
+
+    def test_null_steepness_follows_short_steps(self):
+        # steps are as long as the distance covered, apart from those around a band of cells, 10 times longer, with a gap at the top
+        step_lengths = grid_distances(self.size)
+        for y in range(15):
+            for x in (9, 10):
+                step_lengths[x, y] *= 10.0
+
+        start, goal = (3, 5), (17, 5)
+        flat = np.zeros((self.size, self.size))
+        came_from, cost = _astar(start, goal, flat, steepness=0.0, step_lengths=step_lengths)
+        cells = self.path_cells(came_from, goal)
+        crossing = [c for c in cells if c[0] == 10]
+        self.assertTrue(all(c[1] >= 15 for c in crossing))
+        # without step lengths, the path is the straight line through the band
+        came_from, cost = _astar(start, goal, flat, steepness=0.0)
+        self.assertIn((10, 5), self.path_cells(came_from, goal))
+
+    def test_get_path_and_aggregate_forward_step_lengths(self):
+        axis = np.linspace(0.0, 1.9, self.size)
+        expected, _ = _astar(self.start, self.goal, self.landscape, steepness=0.0,
+                             dx=0.1, dy=0.1, step_lengths=self.step_lengths)
+        cells = self.path_cells(expected, self.goal)
+        traj, score = get_path(self.start, self.goal, self.landscape, axis, axis, smooth=1,
+                               steepness=0.0, step_lengths=self.step_lengths)
+        self.assertTrue(np.allclose(traj, [[axis[c[0]], axis[c[1]]] for c in cells]))
+        plain, _ = get_path(self.start, self.goal, self.landscape, axis, axis, smooth=1, steepness=0.0)
+        self.assertFalse(len(plain) == len(traj) and np.allclose(plain, traj))
+        chain = get_path_aggregate(np.array([self.start, self.goal]), self.landscape, axis, axis,
+                                   input_is_index=True, steepness=0.0, step_lengths=self.step_lengths)
+        smoothed, _ = get_path(self.start, self.goal, self.landscape, axis, axis,
+                               steepness=0.0, step_lengths=self.step_lengths)
+        self.assertTrue(np.allclose(chain, smoothed))
+
+    def test_steps_leading_outside_the_grid_are_ignored(self):
+        # values stored for steps leaving the grid have no effect, whatever they are
+        altered = self.step_lengths.copy()
+        altered[-1, :, 0] = -1.0
+        altered[-1, :, 2] = -1.0
+        altered[-1, :, 3] = np.nan
+        altered[:, -1, 1] = np.inf
+        altered[:, -1, 2] = np.inf
+        altered[:, 0, 3] = 1e9
+        came_from, cost = _astar(self.start, self.goal, self.landscape, step_lengths=self.step_lengths)
+        came_from_a, cost_a = _astar(self.start, self.goal, self.landscape, step_lengths=altered)
+        goal = int(np.ravel_multi_index(self.goal, self.landscape.shape))
+        self.assertEqual(cost[goal], cost_a[goal])
+
+    def test_invalid_step_lengths(self):
+        with self.assertRaises(ValueError):
+            _astar(self.start, self.goal, self.landscape, step_lengths=np.ones((self.size, self.size)))
+
+        with self.assertRaises(ValueError):
+            _astar(self.start, self.goal, self.landscape, step_lengths=self.step_lengths[:-1])
+
+        for wrong in (np.nan, -1.0):
+            step_lengths = self.step_lengths.copy()
+            step_lengths[4, 4, 0] = wrong
+            with self.assertRaises(ValueError):
+                _astar(self.start, self.goal, self.landscape, step_lengths=step_lengths)
 
 
 class Test_GetPath(unittest.TestCase):
