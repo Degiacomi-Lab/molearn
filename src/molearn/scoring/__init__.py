@@ -3,8 +3,13 @@
 backbone geometry quality (clashes, chain breaks, peptide planarity) and force-field
 strain (bond and angle outliers).
 """
-from .geometry_score import (chain_breaks, clash_score, geometry_summary,
-                             non_planar_peptides)
+try:
+    from .geometry_score import (chain_breaks, clash_score, geometry_summary,
+                                 non_planar_peptides)
+except ImportError as e:
+    import warnings
+    warnings.warn(f"{e}. Backbone geometry quality cannot be scored.")
+
 class RaiseErrorOnInit:
     module = 'unknown module is creating an ImportError'
     def __init__(self,*args, **kwargs):

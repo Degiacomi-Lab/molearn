@@ -278,6 +278,15 @@ examples/analysis_foldingnet_basic
 examples/astar_interpolation_path
 examples/linear_interpolation_path
 examples/foldingnet_checkpoints
+examples/analysis_foldingnet_figures
+examples/astar_interpolation_refined
+
+# outputs of examples/astar_dope_debug.py (DOPE surface and GUI state files)
+examples/dope_surface_*.npz
+examples/gui_state_*.p
+
+# structure written by MolearnGUI in the working directory
+tmp.pdb
 
 archive/
 .ipynb_checkpoints/
