@@ -38,6 +38,27 @@ class MolearnGUI:
     This class produces an interactive visualisation for data stored in a
     :func:`MolearnAnalysis <molearn.analysis.MolearnAnalysis>` object,
     viewable within a Jupyter notebook.
+
+    Clicking on the latent space places waypoints, which are connected by a
+    path. The path follows straight lines, sampled either at regular
+    intervals in the latent space ("Euclidean") or so that consecutive decoded
+    structures are separated by the same dRMSD ("Pull-back"), or it is found
+    by an A* search on the displayed surface ("A*"). Three controls tune the
+    A* search:
+
+    * "steepness" sets how much the values of the surface weigh against the
+      length of the path. With 0 the surface is ignored, and the path is the
+      shortest one.
+    * "follow" selects whether the path favours low or high values of the
+      surface.
+    * "length" selects how the length of a path is measured, i.e. as a
+      distance in the latent space ("latent distance"), or as the structural
+      change between the conformations decoded along it ("pull-back (dRMSD)",
+      see :func:`pullback_step_lengths <molearn.analysis.path.pullback_step_lengths>`).
+      The first time the latter is selected, every point of the grid is
+      decoded, which may take minutes on a large grid. The result is kept in
+      the :func:`MolearnAnalysis <molearn.analysis.MolearnAnalysis>` object,
+      and in a saved state.
     '''
     
     def __init__(self, MA=None):
