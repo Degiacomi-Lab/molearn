@@ -250,11 +250,8 @@ class DataAssembler:
         """
         calculate rmsd and rmsf over the course of the trajectory
 
-        :return: tuple[
-                np.ndarray[tuple[int], np.dtype[np.int_]],
-                np.ndarray[tuple[int], np.dtype[np.int_]],
-                np.ndarray[tuple[int], np.dtype[np.int_]],
-            ]
+        :return: three numpy arrays: the frame indices, the RMSD of each frame from the first frame,
+            and the RMSF of each atom
         """
         if not hasattr(self, "traj"):
             raise RuntimeError("you first need to read in the trajectory")
