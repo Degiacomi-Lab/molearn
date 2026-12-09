@@ -12,7 +12,7 @@
 
 from .analyser import MolearnAnalysis, as_numpy
 from .GUI import MolearnGUI
-from .path import oversample, get_path, get_path_aggregate, pullback_oversample, pullback_step_lengths
+from .path import oversample, get_path, get_path_aggregate, pullback_oversample, pullback_step_lengths, structure_step_lengths
 from .plot import (
 	plot_analysis_surface,
 	plot_angle_hist,

@@ -53,7 +53,7 @@ class DataAssembler:
         :param str traj_path: path(s) to the trajector(y)ies
         :param str traj_path: path(s) to the topolog(y)ies
         """
-        ext = os.path.splitext(traj_path)[-1]
+        ext = os.path.splitext(traj_path)[-1].lower()
 
         match_dict = {
             # ".binops": md.load_binpos,
@@ -123,7 +123,7 @@ class DataAssembler:
         if isinstance(self.traj_path, str):
             try:
                 # do not enforce topology file on this formats
-                fext = os.path.splitext(self.traj_path)[-1]
+                fext = os.path.splitext(self.traj_path)[-1].lower()
                 if any([fext == ".pdb", fext == ".h5", fext == ".lh5"]):
                     self.traj = md.load(self.traj_path)
                 else:
@@ -135,7 +135,7 @@ class DataAssembler:
         # loading multiple trajectories
         elif isinstance(self.traj_path, list):
             if isinstance(self.traj_path, list) and self.topo_path is None:
-                fext = os.path.splitext(self.traj_path[0])[-1]
+                fext = os.path.splitext(self.traj_path[0])[-1].lower()
                 # file type doesn't need a topo but zip needs equally long list
                 if any([fext == ".pdb", fext == ".h5", fext == ".lh5"]):
                     self.topo_path = [None] * len(self.traj_path)
@@ -156,7 +156,7 @@ class DataAssembler:
                 loaded = None
                 try:
                     # do not enforce topology file on this formats
-                    trp_ext = os.path.splitext(trp)[-1]
+                    trp_ext = os.path.splitext(trp)[-1].lower()
                     if any([trp_ext == ".pdb", trp_ext == ".h5", trp_ext == ".lh5"]):
                         loaded = md.load(trp)
                     else:

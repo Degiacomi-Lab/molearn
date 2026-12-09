@@ -47,7 +47,7 @@ except ImportError as e:
 from ..data import PDBData
 
 from ..utils import as_numpy
-from .path import pullback_step_lengths
+from .path import structure_step_lengths
 from tqdm import tqdm
 import warnings
 
@@ -95,7 +95,7 @@ class MolearnAnalysis:
     def _resolve_dataset(
         self, data: Union[str, PDBData], atomselect: str | Iterable[str]
     ) -> PDBData:
-        if isinstance(data, str) and data.endswith(".pdb"):
+        if isinstance(data, str) and data.lower().endswith(".pdb"):
             pdb_data = PDBData()
             pdb_data.import_pdb(data)
             pdb_data.atomselect(atomselect)
@@ -1153,12 +1153,14 @@ class MolearnAnalysis:
             self.surfaces[k] = v.mean(axis=0).reshape(self.n_samples, self.n_samples)
             self.surfaces[k+'_std'] = v.std(axis=0).reshape(self.n_samples, self.n_samples)
 
-    def scan_pullback_lengths(self, key="Pullback_speed"):
+    def scan_pullback_lengths(self, key="Pullback_speed", progress=None):
         """Evaluate the structural change between neighbouring points of the latent grid.
 
         The length of the step between two neighbouring grid points is the
         dRMSD (in Angstrom) between the structures decoded at them, see
         :func:`pullback_step_lengths <molearn.analysis.path.pullback_step_lengths>`.
+        The structures decoded on the grid are reused if another scan has
+        produced them already (see :func:`get_decoded`).
         The lengths are kept in :attr:`step_lengths`, in the format
         :func:`get_path <molearn.analysis.path.get_path>` expects. The mean
         ratio between the length of the steps leaving a grid point and the
@@ -1166,6 +1168,9 @@ class MolearnAnalysis:
         stored under ``key`` within :attr:`surfaces`.
 
         :param key: Cache key for the resulting surface.
+        :param progress: If None (default), a progress bar is printed. Otherwise,
+            callable called as ``progress(done, total)`` while the lengths are
+            calculated.
         :returns: Tuple ``(step_lengths, xvals, yvals)`` with ``step_lengths``
             shaped ``(samples, samples, 4)`` and indexed as ``step_lengths[x, y]``
             (unlike the surfaces, indexed as ``[y, x]``).
@@ -1176,9 +1181,26 @@ class MolearnAnalysis:
 
         expected_shape = (self.n_samples, self.n_samples, 4)
         if key not in self.surfaces or not hasattr(self, "step_lengths") or self.step_lengths.shape != expected_shape:
-            self.step_lengths = pullback_step_lengths(self.xvals, self.yvals, self.network,
-                                                      stdval=float(self.stdval), n_atoms=self.n_atoms,
-                                                      batch_size=self.batch_size)
+            # decoded structures are stored one row of the grid (fixed y) after the other
+            decoded = self.get_decoded("grid")
+            n = self.n_samples
+            grid = decoded.reshape(n, n, decoded.shape[1], decoded.shape[2]).transpose(0, 1)
+
+            if progress is None:
+                bar = tqdm(total=n, desc="Calc pull-back lengths")
+
+                def report(done, total):
+                    bar.update(done - bar.n)
+            else:
+                bar = None
+                report = progress
+
+            try:
+                self.step_lengths = structure_step_lengths(grid, stdval=float(self.stdval),
+                                                           batch_size=self.batch_size, progress=report)
+            finally:
+                if bar is not None:
+                    bar.close()
 
             # latent space distance covered by each of the four steps stored per grid point
             dx = abs(self.xvals[1] - self.xvals[0])

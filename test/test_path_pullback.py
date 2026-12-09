@@ -3,7 +3,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(sys.path[0]), "src"))
-from molearn.analysis.path import oversample, pullback_oversample, pullback_step_lengths, get_path
+from molearn.analysis.path import oversample, pullback_oversample, pullback_step_lengths, structure_step_lengths, get_path
 
 import numpy as np
 import torch
@@ -199,6 +199,43 @@ class Test_PullbackStepLengths(unittest.TestCase):
     def test_invalid_parameters(self):
         with self.assertRaises(ValueError):
             pullback_step_lengths(self.xvals, self.yvals, self.network, batch_size=0)
+
+    def decoded_grid(self):
+        # structures decoded at every cell of the grid, indexed as [x, y]
+        crd = np.array([[[x, y] for y in self.yvals] for x in self.xvals], dtype=np.float32).reshape(-1, 2)
+        with torch.no_grad():
+            decoded = self.network.decode(torch.as_tensor(crd))
+
+        return decoded.reshape(len(self.xvals), len(self.yvals), self.n_atoms, 3)
+
+    def test_decoded_structures_give_same_lengths(self):
+        reference = pullback_step_lengths(self.xvals, self.yvals, self.network, stdval=2.0)
+        grid = self.decoded_grid()
+        from_tensor = structure_step_lengths(grid, stdval=2.0, batch_size=2)
+        from_array = structure_step_lengths(grid.numpy(), stdval=2.0, batch_size=64)
+        self.assertTrue(np.allclose(reference, from_tensor, rtol=1e-5, equal_nan=True))
+        self.assertTrue(np.allclose(reference, from_array, rtol=1e-5, equal_nan=True))
+
+    def test_progress_is_reported(self):
+        calls = []
+
+        def progress(done, total):
+            calls.append((done, total))
+
+        pullback_step_lengths(self.xvals, self.yvals, self.network, progress=progress)
+        self.assertEqual(calls, [(x + 1, len(self.xvals)) for x in range(len(self.xvals))])
+
+        calls.clear()
+        structure_step_lengths(self.decoded_grid(), progress=progress)
+        self.assertEqual(calls, [(x + 1, len(self.xvals)) for x in range(len(self.xvals))])
+
+    def test_invalid_structures(self):
+        grid = self.decoded_grid()
+        with self.assertRaises(ValueError):
+            structure_step_lengths(grid.reshape(-1, self.n_atoms, 3))
+
+        with self.assertRaises(ValueError):
+            structure_step_lengths(grid, batch_size=0)
 
 
 if __name__ == "__main__":
