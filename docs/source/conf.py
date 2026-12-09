@@ -36,6 +36,32 @@ extensions = ['sphinx.ext.autodoc',
     'sphinx.ext.viewcode',
     'sphinx.ext.githubpages']
 
+# Packages that are not installed when building the documentation.
+# The docstrings are read from the molearn source, so these are only imported, never run.
+autodoc_mock_imports = ['torch',
+    'openmm',
+    'torchexposedintegratorplugin',
+    'pdbfixer',
+    'modeller',
+    'iotbx',
+    'mmtbx',
+    'scitbx',
+    'MDAnalysis',
+    'mdtraj',
+    'biobox',
+    'geomloss',
+    'scipy',
+    'sklearn',
+    'pandas',
+    'matplotlib',
+    'seaborn',
+    'plotly',
+    'ipywidgets',
+    'IPython',
+    'nglview',
+    'tkinter',
+    'tqdm']
+
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ['_templates']
 
@@ -57,7 +83,7 @@ html_theme = 'sphinxdoc'
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
-html_static_path = ['_static']
+html_static_path = []
 
 
 # -- Options for HTMLHelp output ------------------------------------------

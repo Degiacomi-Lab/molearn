@@ -55,8 +55,9 @@ class MolearnGUI:
       distance in the latent space ("latent distance"), or as the structural
       change between the conformations decoded along it ("pull-back (dRMSD)",
       see :func:`pullback_step_lengths <molearn.analysis.path.pullback_step_lengths>`).
-      The first time the latter is selected, every point of the grid is
-      decoded, which may take minutes on a large grid. The result is kept in
+      The first time the latter is selected, the structures decoded on the
+      grid are compared with their neighbours, which may take a while on a
+      large grid (a progress bar is shown). The result is kept in
       the :func:`MolearnAnalysis <molearn.analysis.MolearnAnalysis>` object,
       and in a saved state.
     '''
@@ -100,10 +101,13 @@ class MolearnGUI:
         root.withdraw()                                        # Hide the main window.
         root.call('wm', 'attributes', '.', '-topmost', True)   # Raise the root to the top of all windows.
 
+        # file dialogs filter on a pattern, e.g. "*.p", and not on a bare extension
+        filetypes = [(label, "*." + extension), ("all files", "*")]
+
         if save:
-            fname = filedialog.asksaveasfilename(defaultextension=extension, filetypes=[(label, extension)])
+            fname = filedialog.asksaveasfilename(defaultextension="." + extension, filetypes=filetypes)
         else:
-            fname = filedialog.askopenfilename(defaultextension=extension, filetypes=[(label, extension)])
+            fname = filedialog.askopenfilename(defaultextension="." + extension, filetypes=filetypes)
 
         root.destroy()
 
@@ -176,16 +180,22 @@ class MolearnGUI:
         
     def grid_step_lengths(self):
         '''
-        :return: structural change (dRMSD) associated with the steps between neighbouring cells of the grid of the surface. It is calculated the first time it is requested.
+        :return: structural change (dRMSD) associated with the steps between neighbouring cells of the grid of the surface. It is calculated the first time it is requested, while a progress bar is shown.
         '''
 
-        with self.output:
-            print("calculating pull-back lengths on the grid...")
+        def report(done, total):
+            self.progress.max = total
+            self.progress.value = done
+
+        # the bar is shown only if the lengths are yet to be calculated
+        if not hasattr(self.MA, "step_lengths"):
+            self.progress.value = 0
+            self.progress.layout.display = "flex"
 
         try:
-            step_lengths = self.MA.scan_pullback_lengths()[0]
+            step_lengths = self.MA.scan_pullback_lengths(progress=report)[0]
         finally:
-            self.output.clear_output()
+            self.progress.layout.display = "none"
 
         return step_lengths
 
@@ -526,6 +536,11 @@ class MolearnGUI:
     def run(self):
         self.output = widgets.Output()
 
+        # shown while pull-back lengths are calculated on the grid
+        self.progress = widgets.IntProgress(value=0, min=0, max=1, description="pull-back lengths:",
+                                            style={"description_width": "initial"},
+                                            layout=Layout(display="none", width="auto"))
+
         # create an MDAnalysis instance of input protein (for viewing purposes)
         if hasattr(self.MA, "mol"):
             self.MA.mol.write_pdb("tmp.pdb", conformations=[0], split_struc=False)
@@ -774,10 +789,10 @@ class MolearnGUI:
 
         # the top-level container is displayed once, and refilled whenever the interface is rebuilt
         if self.container is None:
-            self.container = widgets.VBox([self.scene, self.output])
+            self.container = widgets.VBox([self.scene, self.progress, self.output])
             display.clear_output(wait=True)
             display.display(self.container)
         else:
-            self.container.children = [self.scene, self.output]
+            self.container.children = [self.scene, self.progress, self.output]
 
 

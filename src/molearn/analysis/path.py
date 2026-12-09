@@ -524,38 +524,33 @@ def _decoder_n_atoms(network, latent_dim, device):
     return n_atoms
 
 
-def pullback_step_lengths(xvals, yvals, network, stdval=1.0, n_atoms=None, batch_size=8):
+def _pair_distances_fn(n_atoms, device):
     '''
-    Structural change associated with every step between neighbouring cells
-    of a grid in a 2D latent space, i.e. the dRMSD between the structures
-    decoded at the two cells. This is the length the pull-back metric of the
-    decoder assigns to the step, without assuming that the metric is constant
-    along it.
-
-    :param numpy.array xvals: x-axis values of the grid
-    :param numpy.array yvals: y-axis values of the grid
-    :param network: autoencoder network exposing decode(z)
-    :param float stdval: coordinate standardisation scale, so that lengths are in Angstrom of dRMSD
-    :param int n_atoms: number of atoms to take from decoder output. If None, all atoms returned by the decoder are taken. A decoder may return more atoms than the molecule has (e.g. foldingnet), in which case the number of atoms of the molecule should be given.
-    :param int batch_size: number of structures decoded at a time
-    :return: array of shape (len(xvals), len(yvals), 4), usable as step_lengths in :func:`get_path`. Element [x, y] holds the length of the steps from cell [x, y] to cells [x+1, y], [x, y+1], [x+1, y+1] and [x+1, y-1], and NaN for steps leading outside the grid.
+    :param int n_atoms: number of atoms of the structures
+    :param device: device the structures are on
+    :return: callable returning, for coordinates of shape [B, n_atoms, 3], the distances between all pairs of atoms (shape [B, n_atoms*(n_atoms-1)/2]), scaled so that the norm of the difference between two of its rows is the dRMSD between the two structures
     '''
     import torch
 
-    if not isinstance(batch_size, (int, np.integer)) or batch_size < 1:
-        raise ValueError("batch_size should be an integer number >=1")
+    pairs = torch.triu_indices(n_atoms, n_atoms, offset=1, device=device)
+    scale = float(pairs.shape[1]) ** -0.5
 
-    xvals = np.asarray(xvals, dtype=float)
-    yvals = np.asarray(yvals, dtype=float)
-    nx = len(xvals)
-    ny = len(yvals)
+    def pair_distances(coords):
+        dm = torch.cdist(coords, coords)
+        return dm[:, pairs[0], pairs[1]] * scale
 
-    device = next(network.parameters()).device
-    network.eval()
-    if n_atoms is None:
-        n_atoms = _decoder_n_atoms(network, 2, device)
+    return pair_distances
 
-    h = _decoder_dm_fn(network, n_atoms)
+
+def _grid_step_lengths(nx, ny, column_batches, stdval=1.0, progress=None):
+    '''
+    :param int nx: number of cells along the first axis of the grid
+    :param int ny: number of cells along the second axis of the grid
+    :param column_batches: callable taking the index x of a column of the grid, and yielding the pair distances (see :func:`_pair_distances_fn`) of the structures of cells [x, 0] to [x, ny-1], in order, in batches of any size
+    :param float stdval: scale applied to the lengths
+    :param progress: if not None, callable called as progress(done, total) each time a column of the grid is completed
+    :return: array of shape (nx, ny, 4), see :func:`pullback_step_lengths`
+    '''
 
     def distance(features1, features2):
         return float((features1 - features2).norm()) * float(stdval)
@@ -563,21 +558,14 @@ def pullback_step_lengths(xvals, yvals, network, stdval=1.0, n_atoms=None, batch
     lengths = np.full((nx, ny, len(_STORED_STEPS)), np.nan)
 
     # the grid is crossed one column (fixed x) at a time. previous[y] holds the
-    # distance matrix of cell [x-1, y], until cell [x, y+1] is done with it and
-    # that of cell [x, y] takes its place, so that a single column is kept in memory.
+    # pair distances of cell [x-1, y], until cell [x, y+1] is done with it and
+    # those of cell [x, y] take its place, so that a single column is kept in memory.
     previous = [None] * ny
     for x in range(nx):
-        below = None  # distance matrix of cell [x, y-1]
-        for start in range(0, ny, batch_size):
-            y_batch = yvals[start:start+batch_size]
-            crd = np.stack([np.full(len(y_batch), xvals[x]), y_batch], axis=1)
-            with torch.no_grad():
-                batch = h(torch.as_tensor(crd, dtype=torch.float32, device=device))
-
-            for i in range(len(batch)):
-                y = start + i
-                current = batch[i]
-
+        below = None  # pair distances of cell [x, y-1]
+        y = 0
+        for batch in column_batches(x):
+            for current in batch:
                 if y > 0:
                     lengths[x, y-1, 1] = distance(below, current)
 
@@ -593,10 +581,99 @@ def pullback_step_lengths(xvals, yvals, network, stdval=1.0, n_atoms=None, batch
                     previous[y-1] = below
 
                 below = current
+                y += 1
 
         previous[ny-1] = below
+        if progress is not None:
+            progress(x + 1, nx)
 
     return lengths
+
+
+def _check_batch_size(batch_size):
+    if not isinstance(batch_size, (int, np.integer)) or batch_size < 1:
+        raise ValueError("batch_size should be an integer number >=1")
+
+
+def structure_step_lengths(coords, stdval=1.0, batch_size=8, progress=None):
+    '''
+    Structural change associated with every step between neighbouring cells
+    of a grid, i.e. the dRMSD between the structures associated with the two
+    cells. As :func:`pullback_step_lengths`, for structures that are already
+    available (e.g. decoded beforehand).
+
+    :param coords: array or tensor of shape (nx, ny, n_atoms, 3), where coords[x, y] holds the coordinates of the structure associated with cell [x, y]
+    :param float stdval: scale of the coordinates, so that lengths are in Angstrom of dRMSD
+    :param int batch_size: number of structures processed at a time
+    :param progress: if not None, callable called as progress(done, total) each time a column of the grid is completed
+    :return: array of shape (nx, ny, 4), usable as step_lengths in :func:`get_path`. Element [x, y] holds the length of the steps from cell [x, y] to cells [x+1, y], [x, y+1], [x+1, y+1] and [x+1, y-1], and NaN for steps leading outside the grid.
+    '''
+    import torch
+
+    _check_batch_size(batch_size)
+    if len(coords.shape) != 4 or coords.shape[3] != 3:
+        raise ValueError(f"coords should have shape (nx, ny, n_atoms, 3), {tuple(coords.shape)} found")
+
+    nx, ny, n_atoms = coords.shape[0], coords.shape[1], coords.shape[2]
+    if isinstance(coords, torch.Tensor):
+        device = coords.device
+    else:
+        device = torch.device("cpu")
+
+    pair_distances = _pair_distances_fn(n_atoms, device)
+
+    def column_batches(x):
+        for start in range(0, ny, batch_size):
+            batch = torch.as_tensor(coords[x, start:start+batch_size], dtype=torch.float32, device=device)
+            with torch.no_grad():
+                yield pair_distances(batch)
+
+    return _grid_step_lengths(nx, ny, column_batches, stdval=stdval, progress=progress)
+
+
+def pullback_step_lengths(xvals, yvals, network, stdval=1.0, n_atoms=None, batch_size=8, progress=None):
+    '''
+    Structural change associated with every step between neighbouring cells
+    of a grid in a 2D latent space, i.e. the dRMSD between the structures
+    decoded at the two cells. This is the length the pull-back metric of the
+    decoder assigns to the step, without assuming that the metric is constant
+    along it. If the structures are already decoded,
+    :func:`structure_step_lengths` avoids decoding them again.
+
+    :param numpy.array xvals: x-axis values of the grid
+    :param numpy.array yvals: y-axis values of the grid
+    :param network: autoencoder network exposing decode(z)
+    :param float stdval: coordinate standardisation scale, so that lengths are in Angstrom of dRMSD
+    :param int n_atoms: number of atoms to take from decoder output. If None, all atoms returned by the decoder are taken. A decoder may return more atoms than the molecule has (e.g. foldingnet), in which case the number of atoms of the molecule should be given.
+    :param int batch_size: number of structures decoded at a time
+    :param progress: if not None, callable called as progress(done, total) each time a column of the grid is completed
+    :return: array of shape (len(xvals), len(yvals), 4), usable as step_lengths in :func:`get_path`. Element [x, y] holds the length of the steps from cell [x, y] to cells [x+1, y], [x, y+1], [x+1, y+1] and [x+1, y-1], and NaN for steps leading outside the grid.
+    '''
+    import torch
+
+    _check_batch_size(batch_size)
+
+    xvals = np.asarray(xvals, dtype=float)
+    yvals = np.asarray(yvals, dtype=float)
+    nx = len(xvals)
+    ny = len(yvals)
+
+    device = next(network.parameters()).device
+    network.eval()
+    if n_atoms is None:
+        n_atoms = _decoder_n_atoms(network, 2, device)
+
+    pair_distances = _pair_distances_fn(n_atoms, device)
+
+    def column_batches(x):
+        for start in range(0, ny, batch_size):
+            y_batch = yvals[start:start+batch_size]
+            crd = np.stack([np.full(len(y_batch), xvals[x]), y_batch], axis=1)
+            with torch.no_grad():
+                decoded = network.decode(torch.as_tensor(crd, dtype=torch.float32, device=device))
+                yield pair_distances(decoded[:, :n_atoms, :])
+
+    return _grid_step_lengths(nx, ny, column_batches, stdval=stdval, progress=progress)
 
 
 def pullback_oversample(crd, pts, network, stdval=1.0, n_atoms=None, n_quad=64):

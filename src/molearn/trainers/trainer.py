@@ -427,7 +427,7 @@ class Trainer:
         :param str log_folder: the folder in which the log file will be saved.
         :param str checkpoint_folder: the folder in which the checkpoint will be saved.
         :param bool verbose: if True, the epoch logs will be printed as well as written to log_filename
-    :returns: :class:`FitResult` with information about the training run.
+        :returns: :class:`FitResult` with information about the training run.
         """
         return self._train_loop(
             max_epochs=None,
@@ -461,7 +461,7 @@ class Trainer:
         :param int checkpoint_frequency: (default: 1) The frequency at which last.ckpt is saved. A checkpoint is saved every epoch if ``'valid_loss'`` is lower else when ``self.epoch`` is divisible by checkpoint_frequency.
         :param str checkpoint_folder: (default: 'checkpoint_folder') Where to save checkpoints.
         :param bool verbose: (default: None) set trainer.verbose. If True, the epoch logs will be printed as well as written to log_filename
-    :returns: :class:`FitResult` with information about the training run.
+        :returns: :class:`FitResult` with information about the training run.
         """
         return self._train_loop(
             max_epochs=epochs,
