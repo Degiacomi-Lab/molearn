@@ -6,8 +6,8 @@ sphinx:
 build:
   os: "ubuntu-22.04"
   tools:
-    python: "miniforge3-latest"
+    python: "3.11"
 
-conda:
-  environment: environment.yml
-
+python:
+  install:
+    - requirements: docs/requirements.txt
