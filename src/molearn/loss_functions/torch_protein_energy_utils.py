@@ -379,7 +379,7 @@ def get_convolutions(dataset, pdb_atom_names,
     '''
     ##INPUTS##
 
-    dataset:         one frame of a trajectory of shape [3, N]
+    dataset:         one frame of a trajectory of shape [N, 3]
 
     pdb_atom_names:  should be an array of shape [N,2]
                      pdb_atom_names[:,0] is the pdb_atom_names and
@@ -510,9 +510,9 @@ def get_convolutions(dataset, pdb_atom_names,
 
     print('Determining bonds')
     version = v  # method of selecting bonded atoms
-    N = dataset.shape[1]  # 145
+    N = dataset.shape[0]
     
-    cmat=(torch.nn.functional.pdist((dataset).permute(1,0))).cpu().numpy()
+    cmat=(torch.nn.functional.pdist(dataset)).cpu().numpy()
     if version == 1:
         bond_idxs = np.argpartition(cmat, (N-1,N))
         # this will work for any non cyclic monomeric protein
@@ -532,7 +532,7 @@ def get_convolutions(dataset, pdb_atom_names,
         if alt_vdw:
             vdw = torch.tensor(alt_vdw)
             max_bond_dist = (0.6*(vdw.view(1, -1)+vdw.view(-1, 1)))
-            cdist = torch.cdist(dataset.T,dataset.T)
+            cdist = torch.cdist(dataset, dataset)
             i,j = np.where((max_bond_dist>cdist).triu(diagonal=1).numpy())
             remove = np.where(np.abs(j-i)>30)
             max_bond_dist[i[remove], j[remove]]=0.0
@@ -751,7 +751,7 @@ def get_convolutions(dataset, pdb_atom_names,
 
     ###############################  bonds  #################################
 
-    bond_masks = np.zeros((bond_max_conv-1, N-(bond_max_conv-1) + 2*(bond_max_conv-2)),dtype=np.bool)
+    bond_masks = np.zeros((bond_max_conv-1, N-(bond_max_conv-1) + 2*(bond_max_conv-2)),dtype=bool)
     bond_conv = (bond_idxs.max(axis=1)-bond_idxs.min(axis=1))-1
 
     bond_weights = []
@@ -773,7 +773,7 @@ def get_convolutions(dataset, pdb_atom_names,
     angle_conv = np.where((angle_conv[:, 0]<angle_conv[:, 2]).reshape(-1, 1), angle_conv,angle_conv[:, [2, 1, 0]])  # remove mirrors
     angle_unique = np.unique(angle_conv, axis=0)  # unique
 
-    angle_masks = np.zeros((len(angle_unique), N-(angle_max_conv-1)+2*(angle_max_conv-3)),dtype=np.bool)
+    angle_masks = np.zeros((len(angle_unique), N-(angle_max_conv-1)+2*(angle_max_conv-3)),dtype=bool)
     angle_weights=[]
     a_equil = np.zeros(angle_masks.shape)
     a_force = np.zeros(angle_masks.shape)
@@ -795,7 +795,7 @@ def get_convolutions(dataset, pdb_atom_names,
     torsion_conv = np.where((torsion_conv[:,0]<torsion_conv[:,3]).reshape(-1,1),torsion_conv,torsion_conv[:,[3,2,1,0]])  # remove mirrors
     torsion_unique = np.unique(torsion_conv, axis=0)  # unique
 
-    torsion_masks = np.zeros((len(torsion_unique), N-(torsion_max_conv-1)+2*(torsion_max_conv-4)),dtype=np.bool)
+    torsion_masks = np.zeros((len(torsion_unique), N-(torsion_max_conv-1)+2*(torsion_max_conv-4)),dtype=bool)
     torsion_weights = []
     # ts = torsion_masks.shape
     t_para   = np.zeros((torsion_masks.shape[0],torsion_masks.shape[1],
@@ -861,7 +861,7 @@ def get_conv_pad_res(dataset, pdb_atom_names,
     '''
     ##INPUTS##
 
-    dataset:         one frame of a trajectory of shape [3, N]
+    dataset:         one frame of a trajectory of shape [N, 3]
 
     pdb_atom_names:  should be an array of shape [N,2]
                      pdb_atom_names[:,0] is the pdb_atom_names and

@@ -92,6 +92,12 @@ class Trainer:
         self.progress.epochs_since_improve = 0
         self.progress.converged = False
 
+    def _reset_convergence(self) -> None:
+        """Restart the count of epochs without improvement, keeping the best loss and the best checkpoint."""
+
+        self.progress.epochs_since_improve = 0
+        self.progress.converged = False
+
     def _ensure_setup(self) -> None:
         """Validate that the trainer has all prerequisites before fitting."""
 
@@ -176,8 +182,8 @@ class Trainer:
             raise ValueError("Provide at least one stopping criterion (epochs or patience)")
 
         self._ensure_setup()
-        self._reset_progress()
         self.get_repeat(checkpoint_folder)
+        self._reset_convergence()
         log_file = self.prepare_logs(log_filename, log_folder)
         if verbose is not None:
             self.verbose = verbose
@@ -657,21 +663,35 @@ class Trainer:
             self.progress.best_checkpoint = filename
 
         if has_converged:
-            filename = f'{checkpoint_folder}/checkpoint_converged.ckpt'
+            filename = f'{checkpoint_folder}/checkpoint_converged{self._repeat_suffix()}.ckpt'
             if self.progress.best_checkpoint is None:
                 raise RuntimeError("No best checkpoint available to mark as converged")
             shutil.copyfile(self.progress.best_checkpoint, filename)
 
     def load_checkpoint(
-        self, checkpoint_name="best", checkpoint_folder="", load_optimiser=True, weights_only=True
+        self, checkpoint_name="best", checkpoint_folder="", load_optimiser=True, weights_only=True, repeat=None
     ):
         """
         Load checkpoint.
 
-        :param str checkpoint_name: (default: ``'best'``) if ``'best'`` then checkpoint_folder is searched for all files beginning with ``'checkpoint_'`` and loss values are extracted from the filename by assuming all characters after ``'loss'`` and before ``'.ckpt'`` are a float. The checkpoint with the lowest loss is loaded. checkpoint_name is not ``'best'`` we search for a checkpoint file at ``f'{checkpoint_folder}/{checkpoint_name}'``.
+        :param str checkpoint_name: (default: ``'best'``) if ``'best'``, load the best checkpoint of this trainer. If this trainer holds none, checkpoint_folder is searched for the files ``'checkpoint_epoch{epoch}_loss{loss}.ckpt'`` of the selected repeat, and the one with the lowest loss is loaded. If ``'last'``, load the ``last`` checkpoint of the selected repeat. Otherwise, load the file at ``f'{checkpoint_folder}/{checkpoint_name}'``.
         :param str checkpoint_folder:  Folder whithin which to search for checkpoints.
         :param bool load_optimiser: (default: True) Should optimiser state dictionary be loaded.
+        :param int repeat: index telling apart the trainers that wrote in checkpoint_folder (0 for the first one, whose files carry no index). If None (default), the index of this trainer is used if it has already written in checkpoint_folder, and 0 otherwise.
         """
+
+        if repeat is None:
+            if self._repeat is not None and self._repeat_folder == checkpoint_folder:
+                selected_repeat = self._repeat
+            else:
+                selected_repeat = 0
+        else:
+            selected_repeat = int(repeat)
+
+        if selected_repeat == 0:
+            suffix = ""
+        else:
+            suffix = f"_{selected_repeat}"
 
         # Raise security warning if weights_only is disabled
         if not weights_only:
@@ -681,23 +701,40 @@ class Trainer:
                 warnings.warn("Security Warning: weights_only=False is set. Loading a checkpoint from an untrusted source could lead to arbitrary code execution. Use only if you trust the source.")
 
         if checkpoint_name == "best":
-            if self.progress.best_checkpoint is not None:
+            if repeat is None and self.progress.best_checkpoint is not None:
                 _name = self.progress.best_checkpoint
             else:
                 ckpts = glob.glob(checkpoint_folder + "/checkpoint_*")
-                pattern = re.compile(r"_loss(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\.ckpt$")
+                # checkpoint_epoch{epoch}_loss{loss}.ckpt, with _{repeat} after "checkpoint" for repeats other than the first
+                pattern = re.compile(r"^checkpoint(?:_(\d+))?_epoch\d+_loss(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\.ckpt$")
                 parsed = []
                 for ckpt in ckpts:
                     match = pattern.search(os.path.basename(ckpt))
-                    if match is not None:
-                        parsed.append((ckpt, float(match.group(1))))
+                    if match is None:
+                        continue
+                    if match.group(1) is None:
+                        file_repeat = 0
+                    else:
+                        file_repeat = int(match.group(1))
+                    if file_repeat == selected_repeat:
+                        parsed.append((ckpt, float(match.group(2))))
                 if not parsed:
                     raise FileNotFoundError(
-                        f"No checkpoint files with parseable loss found in '{checkpoint_folder}'"
+                        f"No checkpoint files with parseable loss found in '{checkpoint_folder}' for repeat {selected_repeat}"
                     )
                 _name = min(parsed, key=lambda item: item[1])[0]
+                if len(parsed) > 1:
+                    # one best checkpoint is left behind whenever the hyperparameters change
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("always")
+                        warnings.warn(
+                            f"{len(parsed)} best checkpoints found in '{checkpoint_folder}' for repeat {selected_repeat}, "
+                            f"loading the one with the lowest loss ({os.path.basename(_name)}). "
+                            "If hyperparameters changed during training, their losses may not be comparable: "
+                            "pass the file name as checkpoint_name to select one."
+                        )
         elif checkpoint_name == "last":
-            _name = f"{checkpoint_folder}/last.ckpt"
+            _name = f"{checkpoint_folder}/last{suffix}.ckpt"
         else:
             _name = f"{checkpoint_folder}/{checkpoint_name}"
         checkpoint = torch.load(_name, map_location=self.device, weights_only=weights_only)
@@ -763,6 +800,8 @@ class Trainer:
                 )
             self._repeat = found
             self._repeat_folder = checkpoint_folder
+            # the best checkpoint tracked so far belongs to another folder
+            self._reset_progress()
 
         self.progress.repeat_index = self._repeat
 
