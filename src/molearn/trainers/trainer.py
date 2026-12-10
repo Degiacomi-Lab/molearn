@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional, Tuple
 from molearn.data import PDBData
 import json
+import warnings
 
 
 @dataclass
@@ -674,8 +675,10 @@ class Trainer:
 
         # Raise security warning if weights_only is disabled
         if not weights_only:
-            warn_msg = "Security Warning: weights_only=False is set. Loading a checkpoint from an untrusted source could lead to arbitrary code execution. Use only if you trust the source.",
-            print(warn_msg)
+            # shown whatever warning filters are active
+            with warnings.catch_warnings():
+                warnings.simplefilter("always")
+                warnings.warn("Security Warning: weights_only=False is set. Loading a checkpoint from an untrusted source could lead to arbitrary code execution. Use only if you trust the source.")
 
         if checkpoint_name == "best":
             if self.progress.best_checkpoint is not None:

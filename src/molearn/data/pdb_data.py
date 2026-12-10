@@ -130,10 +130,10 @@ class PDBData:
                 self.std = coords.std()
                 self.mean = coords.mean()
                 print(f"Computed mean: {self.mean}, std: {self.std}")
-            if self.std == 0 :
-                raise ValueError("Standard deviation of coordinates is zero. Check input data.")
             else:
                 print(f"Using pre-computed mean: {self.mean}, std: {self.std}")
+            if self.std == 0 :
+                raise ValueError("Standard deviation of coordinates is zero. Check input data.")
         else:
             self.std = 1.0
             self.mean = 0.0

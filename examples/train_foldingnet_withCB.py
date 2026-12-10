@@ -23,6 +23,9 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     trainer = OpenMM_Physics_Trainer(device=device)
 
+    # manual_seed makes a run replicable: it fixes which structures form the
+    # training and validation sets, and the training set is visited in the
+    # same order at every epoch (it is not reshuffled).
     trainer.set_data(data, 
                      batch_size=16, 
                      validation_split=0.1, 

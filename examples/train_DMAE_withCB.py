@@ -48,6 +48,9 @@ def main():
     )
 
     trainer = DistanceMatrix_AE_Trainer(dm_dim=n_atoms, device=device, config=config)
+    # manual_seed makes a run replicable: it fixes which structures form the
+    # training and validation sets, and the training set is visited in the
+    # same order at every epoch (it is not reshuffled).
     trainer.set_data(
         data,
         batch_size=4,

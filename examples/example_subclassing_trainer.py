@@ -50,7 +50,11 @@ class ValidDOPETrainer(OpenMM_Physics_Trainer):
         dope = np.array([r.get() for r in self.interp_dope_scores])
         self.interp_dope_scores = []
         t2 = time()
-        results['valid_DOPE'] = dope.mean()
+        if len(dope) > 0:
+            results['valid_DOPE'] = dope.mean()
+        else:
+            # no DOPE score is calculated at this epoch
+            results['valid_DOPE'] = float('nan')
         results['valid_DOPE_extra_time'] = t2 - t1
         return results
 
@@ -63,7 +67,7 @@ class ValidDOPETrainer(OpenMM_Physics_Trainer):
             #Setting this up will be slow the first time
             self.dope_score_class = Parallel_DOPE_Score(self.mol, processes = torch.get_num_threads())
             self.interp_dope_scores = [] # store multiprocessing results objects here
-        if not self.calculate_dope:
+        if self.calculate_dope:
             # helpfully, we have saved the decoded, and generated (by interpolation) structures in self._internal dict
             # We could calculate dope on either or both
             # structures are [batch, atoms, 3], the layout the DOPE score expects
@@ -121,7 +125,7 @@ class CalculateDecodedEnergyTrainer(OpenMM_Physics_Trainer):
         energy[energy.isinf()] = 1e34 # infinities are bad for healthy training
         energy = energy.nanmean() # Nan values are bad for your mental health
 
-        results['physics_decoded_loss': energy]
+        results['physics_decoded_loss'] = energy
         return results
 
 
@@ -140,6 +144,9 @@ if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     trainer = CalculateDecodedEnergyTrainer(device=device)
 
+    # manual_seed makes a run replicable: it fixes which structures form the
+    # training and validation sets, and the training set is visited in the
+    # same order at every epoch (it is not reshuffled).
     trainer.set_data(data, batch_size=8, validation_split=0.1, manual_seed=25)
     trainer.prepare_physics(remove_NB=True)
 

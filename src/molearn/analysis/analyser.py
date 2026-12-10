@@ -378,7 +378,7 @@ class MolearnAnalysis:
         
         return np.sqrt(np.sum((m2_aligned - m1)**2, axis=1))
 
-    def get_dope(self, key, refine=True, **kwargs) -> dict[str, np.ndarray]:
+    def get_dope(self, key, refine=True) -> dict[str, np.ndarray]:
         """
         :param str key: key pointing to a dataset previously loaded with :func:`set_dataset <molearn.analysis.MolearnAnalysis.set_dataset>`
         :param bool refine: if True, refine structures before calculating DOPE score
@@ -387,8 +387,8 @@ class MolearnAnalysis:
         dataset = self.get_dataset(key, scale=True)
         decoded = self.get_decoded(key, scale=True)
 
-        dataset_dope = self.get_all_dope_score(dataset, refine=refine, **kwargs)
-        decoded_dope = self.get_all_dope_score(decoded, refine=refine, **kwargs)
+        dataset_dope = self.get_all_dope_score(dataset, refine=refine)
+        decoded_dope = self.get_all_dope_score(decoded, refine=refine)
 
         return dict(dataset_dope=dataset_dope, decoded_dope=decoded_dope)
 
@@ -931,7 +931,7 @@ class MolearnAnalysis:
 
         return self.ramachandran_score_class.get_score(f)
 
-    def _dope_score(self, frame, refine=True, **kwargs):
+    def _dope_score(self, frame, refine=True):
         """
         returns multiprocessing AsyncResult
         AsyncResult.get() will return the result
@@ -954,7 +954,7 @@ class MolearnAnalysis:
         if isinstance(f, torch.Tensor):
             f = f.data.cpu().numpy()
 
-        return self.dope_score_class.get_score(f, refine=refine, **kwargs)
+        return self.dope_score_class.get_score(f, refine=refine)
     
     @staticmethod
     def _angles(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
@@ -1076,7 +1076,7 @@ class MolearnAnalysis:
         score = atmsel.assess_dope()
         return score
 
-    def scan_dope(self, key=None, refine=True, **kwargs) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def scan_dope(self, key=None, refine=True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Score decoded structures with DOPE over the latent grid.
 
         Each point on the latent grid is decoded, optionally refined, and assessed
@@ -1089,8 +1089,6 @@ class MolearnAnalysis:
         :param refine: If ``True`` (default) the decoded coordinates are minimised
             prior to scoring. When set to ``"both"`` raw and refined scores are
             computed.
-        :param kwargs: Extra keyword arguments forwarded to
-            :meth:`get_all_dope_score` (e.g. Modeller configuration).
         :returns: Tuple ``(surface, xvals, yvals)`` where ``surface`` is of shape
             ``(samples, samples)`` or ``(samples, samples, 2)`` when ``refine`` is
             ``"both"``.
@@ -1109,7 +1107,7 @@ class MolearnAnalysis:
             if "grid" not in self._encoded:
                 raise ValueError("Call MolearnAnalysis.setup_grid before scanning DOPE scores")
             decoded = self.get_decoded("grid") * self.stdval
-            result = self.get_all_dope_score(decoded, refine=refine, **kwargs)
+            result = self.get_all_dope_score(decoded, refine=refine)
             if refine == "both":
                 self.surfaces[key] = as_numpy(
                     result.reshape(self.n_samples, self.n_samples, 2)

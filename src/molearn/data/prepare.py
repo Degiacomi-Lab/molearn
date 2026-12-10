@@ -4,8 +4,12 @@ import os
 import mdtraj as md
 import numpy as np
 
+from scipy.cluster.hierarchy import dendrogram, fcluster, linkage
 from sklearn.cluster import AgglomerativeClustering, KMeans
 from sklearn.decomposition import PCA
+
+# mdtraj works in nanometres, molearn reports lengths in Angstrom
+NM_TO_ANGSTROM = 10.0
 
 
 class DataAssembler:
@@ -233,12 +237,13 @@ class DataAssembler:
             ]
             if self.verbose:
                 print("Calculating disance matrix")
-            # distance matrix between all frames
+            # distance matrix between all frames, in Angstrom
             self.traj_dists = np.empty((n_train_frames, n_train_frames))
             for i in range(n_train_frames):
-                self.traj_dists[i] = md.rmsd(
+                rmsd_nm = md.rmsd(
                     train_traj, train_traj, i, atom_indices=atom_indices
                 )
+                self.traj_dists[i] = rmsd_nm * NM_TO_ANGSTROM
 
     def calc_rmsd_f(
         self,
@@ -251,14 +256,14 @@ class DataAssembler:
         calculate rmsd and rmsf over the course of the trajectory
 
         :return: three numpy arrays: the frame indices, the RMSD of each frame from the first frame,
-            and the RMSF of each atom
+            and the RMSF of each atom. RMSD and RMSF are in Angstrom.
         """
         if not hasattr(self, "traj"):
             raise RuntimeError("you first need to read in the trajectory")
         if self.verbose:
             print("Calculating rmsd")
-        rmsd_analysis = md.rmsd(self.traj, self.traj, 0)
-        rmsf_analysis = md.rmsf(self.traj, self.traj, 0)
+        rmsd_analysis = md.rmsd(self.traj, self.traj, 0) * NM_TO_ANGSTROM
+        rmsf_analysis = md.rmsf(self.traj, self.traj, 0) * NM_TO_ANGSTROM
         return np.arange(len(rmsd_analysis)), rmsd_analysis, rmsf_analysis
 
     def _find_representatives(self, idx_idx, labels) -> None:
@@ -321,6 +326,8 @@ class DataAssembler:
             self, "traj_dists"
         ), "No pairwise frame distances present - read in trajectory first"
         
+        import matplotlib.pyplot as plt
+
         if self.verbose:
             print("Hierarchical clustering")
 
@@ -333,7 +340,7 @@ class DataAssembler:
         plt.title("Dendrogram of Frames")
         plt.xlabel("Frame Index")
         plt.ylabel("Distance")
-        plt.savefig('dendrogram.png')
+        plt.savefig(output_path)
 
         # Define clusters by specifying n_clusters
         self.cluster_labels = fcluster(self.linkage_matrix, t=distance_threshold, criterion="distance")
