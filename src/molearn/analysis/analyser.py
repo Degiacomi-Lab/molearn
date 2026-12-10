@@ -1081,24 +1081,45 @@ class MolearnAnalysis:
 
         Each point on the latent grid is decoded, optionally refined, and assessed
         using the DOPE potential. The resulting surface is cached under ``key`` for
-        reuse. When ``refine == "both"`` the returned array contains two channels:
-        the raw DOPE score and the score after refinement.
+        reuse. When ``refine == "both"`` each structure is scored before and after
+        refinement, and the two surfaces are cached separately.
 
-        :param key: Optional cache key. When omitted a descriptive key based on the
-            ``refine`` option is generated.
+        :param key: Optional cache key. When omitted, ``'DOPE_refined'`` or
+            ``'DOPE_unrefined'`` is used according to the ``refine`` option. When
+            ``refine`` is ``"both"``, the two surfaces are cached under ``'DOPE_unrefined'``
+            and ``'DOPE_refined'``, or under ``key + '_unrefined'`` and ``key + '_refined'``
+            if a key is given.
         :param refine: If ``True`` (default) the decoded coordinates are minimised
             prior to scoring. When set to ``"both"`` raw and refined scores are
             computed.
         :returns: Tuple ``(surface, xvals, yvals)`` where ``surface`` is of shape
-            ``(samples, samples)`` or ``(samples, samples, 2)`` when ``refine`` is
-            ``"both"``.
+            ``(samples, samples)``, or ``(samples, samples, 2)`` when ``refine`` is
+            ``"both"``, holding the unrefined scores followed by the refined ones.
         :raises ValueError: If the latent grid has not been initialised.
         """
 
+        if refine == "both":
+            if key is None:
+                unrefined_key = "DOPE_unrefined"
+                refined_key = "DOPE_refined"
+            else:
+                unrefined_key = f"{key}_unrefined"
+                refined_key = f"{key}_refined"
+
+            if unrefined_key not in self.surfaces or refined_key not in self.surfaces:
+                if "grid" not in self._encoded:
+                    raise ValueError("Call MolearnAnalysis.setup_grid before scanning DOPE scores")
+                decoded = self.get_decoded("grid") * self.stdval
+                result = self.get_all_dope_score(decoded, refine="both")
+                both = as_numpy(result.reshape(self.n_samples, self.n_samples, 2))
+                self.surfaces[unrefined_key] = both[:, :, 0]
+                self.surfaces[refined_key] = both[:, :, 1]
+
+            surface = np.stack([self.surfaces[unrefined_key], self.surfaces[refined_key]], axis=2)
+            return surface, self.xvals, self.yvals
+
         if key is None:
-            if refine == "both":
-                key = "DOPE_both"
-            elif refine:
+            if refine:
                 key = "DOPE_refined"
             else:
                 key = "DOPE_unrefined"
@@ -1108,14 +1129,9 @@ class MolearnAnalysis:
                 raise ValueError("Call MolearnAnalysis.setup_grid before scanning DOPE scores")
             decoded = self.get_decoded("grid") * self.stdval
             result = self.get_all_dope_score(decoded, refine=refine)
-            if refine == "both":
-                self.surfaces[key] = as_numpy(
-                    result.reshape(self.n_samples, self.n_samples, 2)
-                )
-            else:
-                self.surfaces[key] = as_numpy(
-                    result.reshape(self.n_samples, self.n_samples)
-                )
+            self.surfaces[key] = as_numpy(
+                result.reshape(self.n_samples, self.n_samples)
+            )
 
         return self.surfaces[key], self.xvals, self.yvals
 
