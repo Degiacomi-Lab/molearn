@@ -17,8 +17,7 @@ from importlib.resources import files, as_file
 
 def read_lib_file(file_name, amber_atoms, atom_charge, connectivity):
     try:
-        #f_location = pkg_resources.resource_filename('molearn', 'parameters')
-        with as_file(files("molearn") / "parameters") as f_location:
+        with as_file(files("molearn.loss_functions") / "parameters") as f_location:
             f_location = str(f_location)
 
         f_in = open(f'{f_location}/{file_name}')
@@ -118,8 +117,7 @@ def get_amber_parameters(order=False, radians=True):
     read_lib_file(file_names[0],amber_atoms,other_parameters['charge'], other_parameters['connectivity'])
 
     try:
-        #f_location = pkg_resources.resource_filename('molearn', 'parameters')
-        with as_file(files("molearn") / "parameters") as f_location:
+        with as_file(files("molearn.loss_functions") / "parameters") as f_location:
             f_location = str(f_location)
         
         f_in = open(f'{f_location}/{file_names[1]}')
@@ -150,8 +148,7 @@ def get_amber_parameters(order=False, radians=True):
 
     # pen frcmod file, should be identifcal format but missing any or all cards
     try:
-        #f_location = pkg_resources.resource_filename('molearn', 'parameters')
-        with as_file(files("molearn") / "parameters") as f_location:
+        with as_file(files("molearn.loss_functions") / "parameters") as f_location:
             f_location = str(f_location)
         
         f_in = open(f'{f_location}/{file_names[2]}')

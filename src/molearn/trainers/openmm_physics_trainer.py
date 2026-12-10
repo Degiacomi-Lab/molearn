@@ -116,7 +116,13 @@ class OpenMM_Physics_Trainer(Trainer):
         :param torch.Tensor batch: tensor of shape [batch_size, n_atoms, 3]. Give access to the mini-batch of structures. This is used to determine ``n_atoms``
         :param torch.Tensor latent: tensor shape [batch_size, 2, 1]. Pass the encoded vectors of the mini-batch.
         """
-        alpha = torch.rand(int(len(batch) // 2), 1).type_as(latent)
+        n_pairs = len(batch) // 2
+        if n_pairs == 0:
+            # a single structure has no neighbour to interpolate with
+            self._internal["generated"] = batch[:0]
+            return {"inter_physics_loss": torch.zeros((), device=batch.device)}
+
+        alpha = torch.rand(n_pairs, 1).type_as(latent)
         latent_interpolated = (1 - alpha) * latent[:-1:2] + alpha * latent[1::2]
 
         generated = self.autoencoder.decode(latent_interpolated)[:,: batch.size(1), : ]

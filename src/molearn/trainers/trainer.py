@@ -78,7 +78,10 @@ class Trainer:
 
         self._last_log_file = None
         self._last_checkpoint = None
-        self._repeat = 0
+        # index telling apart the trainers that write in the same checkpoint
+        # folder. None until get_repeat assigns it for a given folder.
+        self._repeat = None
+        self._repeat_folder = None
 
     def _reset_progress(self) -> None:
         """Reset convergence tracking without touching the global epoch."""
@@ -403,12 +406,10 @@ class Trainer:
 
         if not os.path.exists(log_folder):
             os.mkdir(log_folder)
-        if hasattr(self, "_repeat") and self._repeat > 0:
-            log_filename = f"{log_folder}/{self.log_filename}_{self._repeat}"
-        else:
-            log_filename = f"{log_folder}/{self.log_filename}"
-        self._last_log_file = log_filename
-        return log_filename
+        self.log_filename = log_filename
+        log_file = f"{log_folder}/{log_filename}{self._repeat_suffix()}"
+        self._last_log_file = log_file
+        return log_file
 
     def run_until_converge(
         self,
@@ -627,7 +628,7 @@ class Trainer:
         """
 
         valid_loss = valid_logs["valid_loss"]
-        last_checkpoint_path = f'{checkpoint_folder}/last{f"_{self._repeat}" if self._repeat > 0 else ""}.ckpt'
+        last_checkpoint_path = f'{checkpoint_folder}/last{self._repeat_suffix()}.ckpt'
         to_primitive = lambda val: val.item() if hasattr(val, 'item') else val # Function that converts a single element torch tensor/numpy array to a primitive float
         torch.save(
             {
@@ -645,7 +646,7 @@ class Trainer:
         self._last_checkpoint = last_checkpoint_path
 
         if is_best:
-            filename = f'{checkpoint_folder}/checkpoint{f"_{self._repeat}" if self._repeat>0 else ""}_epoch{epoch}_loss{valid_loss}.ckpt'
+            filename = f'{checkpoint_folder}/checkpoint{self._repeat_suffix()}_epoch{epoch}_loss{valid_loss}.ckpt'
             shutil.copyfile(
                 last_checkpoint_path,
                 filename,
@@ -713,23 +714,53 @@ class Trainer:
         self.std = checkpoint["std"]
         self.mean = checkpoint["mean"]
 
+    def _repeat_suffix(self):
+        """
+        :return: text added to the names of the log and checkpoint files of this trainer, empty for the first trainer writing in a folder
+        """
+        if self._repeat is None:
+            return ""
+        if self._repeat == 0:
+            return ""
+        return f"_{self._repeat}"
+
     def get_repeat(self, checkpoint_folder):
+        """
+        Assign to this trainer the first repeat index that no other trainer has
+        used in the checkpoint folder, i.e. for which no ``last`` checkpoint
+        exists. The index is kept for all later runs of this trainer in the
+        same folder, so that they continue the same files.
+
+        :param str checkpoint_folder: the folder in which checkpoints will be saved.
+        """
         if not os.path.exists(checkpoint_folder):
             os.makedirs(checkpoint_folder)
-        if not hasattr(self, "_repeat"):
-            self._repeat = 0
-            for i in range(1000):
-                if not os.path.exists(
-                    checkpoint_folder
-                    + f'/last{f"_{self._repeat}" if self._repeat>0 else ""}.ckpt'
-                ):
-                    break  # os.mkdir(checkpoint_folder)
+
+        if self._repeat is None:
+            search = True
+        elif self._repeat_folder != checkpoint_folder:
+            search = True
+        else:
+            search = False
+
+        if search:
+            found = None
+            for index in range(1000):
+                if index == 0:
+                    last_checkpoint = f"{checkpoint_folder}/last.ckpt"
                 else:
-                    self._repeat += 1
-            else:
+                    last_checkpoint = f"{checkpoint_folder}/last_{index}.ckpt"
+                if not os.path.exists(last_checkpoint):
+                    found = index
+                    break
+
+            if found is None:
                 raise Exception(
                     "Something went wrong, you surely havnt done 1000 repeats?"
                 )
+            self._repeat = found
+            self._repeat_folder = checkpoint_folder
+
         self.progress.repeat_index = self._repeat
 
     def get_scale(
