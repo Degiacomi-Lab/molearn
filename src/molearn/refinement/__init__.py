@@ -27,7 +27,9 @@ def refine(coords, mol, out_dir=None, faspr=None, workers=None, keep_intermediat
         discarded if omitted.
     :param keep_intermediate: keep the backbone and packed PDBs alongside the output.
     :returns: one record per input structure with ``packable``, ``minimisable``,
-        ``e_before``, ``e_after``, ``rms_force`` and the force-field strain summary.
+        ``e_before`` and ``e_after`` (kJ/mol), ``rms_force`` (RMS of the per-atom force,
+        kJ/mol/nm) and the force-field strain summary. ``minimise_kwargs`` go to
+        :func:`minimise_structures`; its ``tolerance`` is in kJ/mol/nm, OpenMM's unit.
     """
     with ExitStack() as stack:
         if out_dir is None:

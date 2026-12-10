@@ -137,7 +137,8 @@ class MolearnAnalysis:
             self.n_atoms = bundle.dataset.shape[1]
         if not hasattr(self, "indices"):
             self.indices = {k: v.numpy() for k, v in data.indices.items()}
-        
+            self._has_cb = self.indices["CB"] >= 0  # False for glycine
+
         statistic_check = (self.stdval == bundle.std and self.meanval == bundle.mean)
         assert statistic_check, "Datasets have different mean or standard deviation. Have you set correct mean and std to the PDBData?"
         system_check = (self.n_atoms == bundle.dataset.shape[1] and self.atoms == data.atoms)
@@ -518,100 +519,60 @@ class MolearnAnalysis:
                 % missing
             )
 
-        has_cb = self.indices["CB"] >= 0          # False for glycine
-        idx = np.stack([self.indices["N"][has_cb], self.indices["CA"][has_cb],
-                        self.indices["C"][has_cb], self.indices["CB"][has_cb]], axis=1)
-
         if key in self._datasets.keys():
             dataset = self.get_dataset(key, scale=True)
             decoded = self.get_decoded(key, scale=True)
-            results_dataset = []
-            results_decode = []
-            for j in dataset:
-                s = (j.view(1, -1, 3)).numpy().squeeze()
-                chir_test = self._ca_chirality(
-                    s[idx[:, 0], :],
-                    s[idx[:, 1], :],
-                    s[idx[:, 2], :],
-                    s[idx[:, 3], :],
-                )
-                wrong_chir = chir_test < 0
-                results_dataset.append(wrong_chir.sum())
-            for j in decoded:
-                s = (j.view(1, -1, 3)).numpy().squeeze()
-                chir_test = self._ca_chirality(
-                    s[idx[:, 0], :],
-                    s[idx[:, 1], :],
-                    s[idx[:, 2], :],
-                    s[idx[:, 3], :],
-                )
-                wrong_chir = chir_test < 0
-                results_decode.append(wrong_chir.sum())
-            return dict(dataset_inversions=np.asarray(results_dataset),
-                        decoded_inversions=np.asarray(results_decode))
-
+            return dict(dataset_inversions=self._get_inversions(dataset),
+                        decoded_inversions=self._get_inversions(decoded))
         elif key in self._encoded.keys():
             decoded = self.get_decoded(key, scale=True)
-            results_decode = []
-            for j in decoded:
-                s = (j.view(1, -1, 3)).numpy().squeeze()
-                chir_test = self._ca_chirality(
-                    s[idx[:, 0], :],
-                    s[idx[:, 1], :],
-                    s[idx[:, 2], :],
-                    s[idx[:, 3], :],
-                )
-                wrong_chir = chir_test < 0
-                results_decode.append(wrong_chir.sum())
-            return dict(decoded_inversions=np.asarray(results_decode))
+            return dict(decoded_inversions=self._get_inversions(decoded))
+        else:
+            raise ValueError(
+                f"Key {key} not found in _datasets or _encoded. Please load the dataset or setup a grid first."
+            )
 
+    def _get_inversions(self, data):
+        N, CA, C, _, CB = self._backbone(data)
+        has_cb = self._has_cb
+        chirality = self._ca_chirality(N[:, has_cb], CA[:, has_cb], C[:, has_cb], CB)
+        return (chirality < 0).sum(axis=1)
 
     def get_bondlengths(self, key) -> dict[str, dict[str, np.ndarray]]:
         """
         Get backbone bond lengths of a dataset and its decoded counterpart.
         """
-        # Get the atomic indices to calculate different types of bond lengths
-        if set(["CA", "C", "N", "CB"]).issubset(set(self.atoms)):
-            indices = {"N-CA": [], "CA-C": [], "C-N": [], "CA-CB": []}
-        elif set(["CA", "C", "N"]).issubset(set(self.atoms)):
-            indices = {"N-CA": [], "CA-C": [], "C-N": []}
-        else:
+        if not {"CA", "C", "N"}.issubset(self.atoms):
             raise ValueError("Selected atoms should contain at least N, CA, and C.")
 
-        N, CA, C = self.indices["N"], self.indices["CA"], self.indices["C"]
-        indices["N-CA"] = list(zip(N, CA))
-        indices["CA-C"] = list(zip(CA, C))
-        # NOTE: consecutive residues are bonded regardless of chain, so a C-N
-        # "bond" is reported across chain breaks. 
-        indices["C-N"] = list(zip(C[:-1], N[1:]))
-        if "CA-CB" in indices:
-            has_cb = self.indices["CB"] >= 0
-            indices["CA-CB"] = list(zip(CA[has_cb], self.indices["CB"][has_cb]))
-
-        # Look for the key in self._datasets and self._encoded
         if key in self._datasets.keys():
             dataset = self.get_dataset(key, scale=True)
             decoded = self.get_decoded(key, scale=True)
-            dataset_bondlen = {
-                k: MolearnAnalysis._bond_lengths(dataset, v) for k, v in indices.items()
-            }
-            decoded_bondlen = {
-                k: MolearnAnalysis._bond_lengths(decoded, v) for k, v in indices.items()
-            }
             return dict(
-                dataset_bondlen=dataset_bondlen, decoded_bondlen=decoded_bondlen
+                dataset_bondlen=self._get_bondlengths(dataset),
+                decoded_bondlen=self._get_bondlengths(decoded),
             )
         elif key in self._encoded.keys():
             decoded = self.get_decoded(key, scale=True)
-            decoded_bondlen = {
-                k: MolearnAnalysis._bond_lengths(decoded, v) for k, v in indices.items()
-            }
-            return dict(decoded_bondlen=decoded_bondlen)
+            return dict(decoded_bondlen=self._get_bondlengths(decoded))
         else:
             raise ValueError(
                 f"Key {key} not found in _datasets or _encoded. Please load the dataset or setup a grid first."
             )
-        
+
+    def _get_bondlengths(self, data):
+        N, CA, C, _, CB = self._backbone(data)
+        # NOTE: consecutive residues are bonded regardless of chain, so a C-N
+        # "bond" is reported across chain breaks.
+        bondlen = {
+            "N-CA": self._bond_lengths(N, CA),
+            "CA-C": self._bond_lengths(CA, C),
+            "C-N": self._bond_lengths(C[:, :-1], N[:, 1:]),
+        }
+        if "CB" in self.atoms:
+            bondlen["CA-CB"] = self._bond_lengths(CA[:, self._has_cb], CB)
+        return bondlen
+
     def get_dihedrals(self, key) -> dict[str, dict[str, np.ndarray]]:
         if key in self._datasets.keys():
             dataset = self.get_dataset(key, scale=True)
@@ -629,30 +590,20 @@ class MolearnAnalysis:
             )
 
     def _get_dihedrals(self, data):
-        N = data[:, self.indices['N'], :].numpy()
-        CA = data[:, self.indices['CA'], :].numpy()
-        C = data[:, self.indices['C'], :].numpy()
-        C_prev = np.roll(C, shift=1, axis=1)
-        N_next = np.roll(N, shift=-1, axis=1)
-        CA_next = np.roll(CA, shift=-1, axis=1)
+        N, CA, C, _, CB = self._backbone(data)
 
         # φ: C_{i-1}, N_i, CA_i, C_i
-        phi = self._dihedrals(C_prev[:, 1:], N[:, 1:], CA[:, 1:], C[:, 1:])
+        phi = self._dihedrals(C[:, :-1], N[:, 1:], CA[:, 1:], C[:, 1:])
         # ψ: N_i, CA_i, C_i, N_{i+1}
-        psi = self._dihedrals(N[:, :-1], CA[:, :-1], C[:, :-1], N_next[:, :-1])
+        psi = self._dihedrals(N[:, :-1], CA[:, :-1], C[:, :-1], N[:, 1:])
         # ω: CA_i, C_i, N_{i+1}, CA_{i+1}
-        omega = self._dihedrals(CA[:, :-1], C[:, :-1], N_next[:, :-1], CA_next[:, :-1])
+        omega = self._dihedrals(CA[:, :-1], C[:, :-1], N[:, 1:], CA[:, 1:])
         dihedrals = {"Phi": phi, "Psi": psi, "Omega": omega}
 
         if 'CB' in self.atoms:
-            valid = (self.indices['CB'] >= 0)   # 0 is a valid atom index
-            CB_atoms = self.indices['CB'][valid]
-            CB = data[:, CB_atoms, :].numpy()
-            N_v  = N[:,  valid, :]
-            CA_v = CA[:, valid, :]
-            C_v  = C[:,  valid, :]
-            imp = self._dihedrals(N_v, CA_v, C_v, CB)
-            dihedrals['Improper Torsion'] = imp
+            has_cb = self._has_cb
+            dihedrals['Improper Torsion'] = self._dihedrals(
+                N[:, has_cb], CA[:, has_cb], C[:, has_cb], CB)
 
         return dihedrals
     
@@ -673,37 +624,30 @@ class MolearnAnalysis:
             )
 
     def _get_angles(self, data):
-        N = data[:, self.indices['N'], :].numpy()
-        CA = data[:, self.indices['CA'], :].numpy()
-        C = data[:, self.indices['C'], :].numpy()
-        O = data[:, self.indices['O'], :].numpy()
-        N_next = np.roll(N, shift=-1, axis=1)
-        CA_next = np.roll(CA, shift=-1, axis=1)
+        N, CA, C, O, CB = self._backbone(data)
 
-        N_CA_C = self._angles(N, CA, C)
-        CA_C_N_next = self._angles(CA[:, :-1], C[:, :-1], N_next[:, :-1])
-        C_N_next_CA_next = self._angles(C[:, :-1], N_next[:, :-1], CA_next[:, :-1])
-        CA_C_O = self._angles(CA, C, O)
-        O_C_N_next = self._angles(O[:, :-1], C[:, :-1], N_next[:, :-1])
         angles = {
-            "N-CA-C": N_CA_C,
-            "CA-C-N": CA_C_N_next,
-            "C-N-CA": C_N_next_CA_next,
-            "CA-C-O": CA_C_O,
-            "O-C-N": O_C_N_next,
+            "N-CA-C": self._angles(N, CA, C),
+            "CA-C-N": self._angles(CA[:, :-1], C[:, :-1], N[:, 1:]),
+            "C-N-CA": self._angles(C[:, :-1], N[:, 1:], CA[:, 1:]),
+            "CA-C-O": self._angles(CA, C, O),
+            "O-C-N": self._angles(O[:, :-1], C[:, :-1], N[:, 1:]),
         }
         if 'CB' in self.atoms:
-            valid = (self.indices['CB'] >= 0)   # 0 is a valid atom index
-            CB_atoms = self.indices['CB'][valid]
-            CB = data[:, CB_atoms, :].numpy()
-            N_v  = N[:,  valid, :]
-            CA_v = CA[:, valid, :]
-            C_v  = C[:,  valid, :]
-            N_CA_CB = self._angles(N_v, CA_v, CB)
-            CA_CB_C = self._angles(CA_v, CB, C_v)
-            angles['N-CA-CB'] = N_CA_CB
-            angles['CA-CB-C'] = CA_CB_C
+            has_cb = self._has_cb
+            angles['N-CA-CB'] = self._angles(N[:, has_cb], CA[:, has_cb], CB)
+            angles['CA-CB-C'] = self._angles(CA[:, has_cb], CB, C[:, has_cb])
         return angles
+
+    def _backbone(self, data):
+        """
+        N, CA, C and O of every residue as [B, n_res, 3] arrays, and CB of the
+        residues that have one as [B, n_cb, 3].
+        """
+        x = as_numpy(data)
+        N, CA, C, O = (x[:, self.indices[k]] for k in ("N", "CA", "C", "O"))
+        CB = x[:, self.indices["CB"][self._has_cb]]
+        return N, CA, C, O, CB
 
     def setup_grid(self, samples=64, bounds_from=None, bounds=None, padding=0.1) -> str:
         """
@@ -1010,24 +954,21 @@ class MolearnAnalysis:
         ca_c = c - ca
         cb_ca = cb - ca
         normal = np.cross(ca_n, ca_c)
-        dot = np.einsum("ij,ij->i", normal, cb_ca)
+        dot = np.einsum("...i,...i->...", normal, cb_ca)
 
         return dot
 
     @staticmethod
-    def _bond_lengths(crds, indices):
+    def _bond_lengths(p0, p1):
         """
         Calculate bond lengths between pairs of atoms.
 
-        :param numpy.array crds: Cartesian coordinates of all atoms
-        :param list indices: list of tuples containing pairs of atom indices
+        :param numpy.array p0: Cartesian coordinates of the first atom of each bond, shape [B, n_bonds, 3]
+        :param numpy.array p1: Cartesian coordinates of the second atom of each bond, shape [B, n_bonds, 3]
 
-        :return numpy.array: bond lengths
+        :return numpy.array: bond lengths, shape [n_bonds, B]
         """
-        bond_lengths = [
-        np.linalg.norm(crds[:, i[0], :] - crds[:, i[1], :], axis=1) for i in indices
-        ]
-        return np.array(bond_lengths)
+        return np.linalg.norm(p0 - p1, axis=-1).T
 
     def get_all_ramachandran_score(self, tensor) -> dict[str, np.ndarray]:
         """

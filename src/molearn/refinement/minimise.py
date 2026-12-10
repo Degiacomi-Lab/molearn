@@ -26,20 +26,26 @@ def pick_platform(preferred=("CUDA", "OpenCL", "CPU")):
     raise RuntimeError("no usable OpenMM platform")
 
 
-def minimise_staged(sim, positions, bonds, angles, unit, block=100, max_iter=1000,
+def minimise_staged(sim, posgooditions, bonds, angles, unit, block=100, max_iter=1000,
                     tolerance=10.0, good_frac=0.005, patience=2, rel_improve=0.02):
     """Minimise in blocks, stopping when backbone bond strain converges or plateaus.
 
     Minimising to a force tolerance spends most of its effort on side chains and
-    long-range GB terms: a structure already at 0.00% of bonds beyond 5 kT can still
-    report 49 kJ/mol/nm RMS force, at ~45 ms per iteration.
+    long-range GB terms: a structure whose backbone bonds are already relaxed can still
+    have a large RMS force, so most iterations would go to terms that do not change the
+    backbone quality being measured.
 
     L-BFGS history resets on each ``minimizeEnergy`` call, so ``block`` should be large
     enough for the optimiser to build curvature information.
 
+    Units: Returned positions are in Angstrom; forces are in kJ/mol/nm.
+
+    :param tolerance: force tolerance passed to OpenMM, in kJ/mol/nm.
     :returns: dict with ``ok``, ``reason`` (``converged``/``plateau``/``maxiter``/
-        ``diverged:*``), ``iterations``, and on success ``energy``, ``rms_force``,
-        ``positions``, ``pos_nm``, ``e_bond``, ``e_angle``.
+        ``diverged:*``), ``iterations``, and on success ``energy`` (kJ/mol),
+        ``rms_force`` (RMS of the per-atom force, kJ/mol/nm), ``positions`` (OpenMM
+        Quantity), ``pos_angstrom`` (``[n_atoms, 3]`` array in Angstrom), ``e_bond`` and
+        ``e_angle`` (per-term strain, kJ/mol).
     """
     sim.context.setPositions(positions)
     used, stall, prev = 0, 0, None
@@ -75,12 +81,12 @@ def minimise_staged(sim, positions, bonds, angles, unit, block=100, max_iter=100
         prev = frac
 
     f = state.getForces(asNumpy=True).value_in_unit(
-        unit.kilojoule_per_mole / unit.nanometer)
+        unit.kilojoule_per_mole / unit.nanometer)                 # kJ/mol/nm, OpenMM's unit
     return {"ok": True, "reason": reason, "iterations": used,
             "energy": state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole),
             "rms_force": float(np.sqrt((np.linalg.norm(f, axis=1) ** 2).mean())),
             "positions": state.getPositions(),
-            "pos_nm": np.array(state.getPositions().value_in_unit(unit.nanometer)),
+            "pos_angstrom": np.array(state.getPositions().value_in_unit(unit.angstrom)),
             "e_bond": e_bond, "e_angle": e_angle}
 
 
@@ -89,11 +95,17 @@ def minimise_structures(pdb_paths, out_dir=None, forcefield=DEFAULT_FORCEFIELD,
                         pH=7.4, score_forcefield=True):
     """Protonate and minimise each PDB, reporting whether it survived.
 
+    Units: Energies are in kJ/mol and forces in kJ/mol/nm; 
+    minimised structures are written as PDB files, in Angstrom.
+
     :param out_dir: if given, minimised structures are written here.
+    :param tolerance: force tolerance passed to OpenMM, in kJ/mol/nm.
     :param staged: use :func:`minimise_staged` rather than a single ``minimizeEnergy``.
     :param score_forcefield: also return bond/angle strain statistics per structure.
-    :returns: one dict per input with ``file``, ``minimisable``, ``e_before``,
-        ``e_after``, ``rms_force``, ``reason`` and optionally the strain summary.
+    :returns: one dict per input with ``file``, ``minimisable``, ``e_before`` and
+        ``e_after`` (kJ/mol), ``rms_force`` (RMS of the per-atom force, kJ/mol/nm),
+        ``reason`` and
+        optionally the strain summary.
     """
     import openmm
     import openmm.app as app
@@ -156,16 +168,17 @@ def minimise_structures(pdb_paths, out_dir=None, forcefield=DEFAULT_FORCEFIELD,
                     maxIterations=max_iter)
                 st = sim.context.getState(getEnergy=True, getPositions=True,
                                           getForces=True)
-                f = st.getForces(asNumpy=True).value_in_unit(
-                    unit.kilojoule_per_mole / unit.nanometer)
                 pos_nm = np.array(st.getPositions().value_in_unit(unit.nanometer))
-                e_b, e_a = strain(pos_nm, bonds, angles)
+                e_b, e_a = strain(pos_nm, bonds, angles)          # strain works in nm
+                f = st.getForces(asNumpy=True).value_in_unit(
+                    unit.kilojoule_per_mole / unit.nanometer)         # kJ/mol/nm
                 res = {"ok": True, "reason": "maxiter", "iterations": max_iter,
                        "energy": st.getPotentialEnergy().value_in_unit(
                            unit.kilojoule_per_mole),
                        "rms_force": float(np.sqrt(
                            (np.linalg.norm(f, axis=1) ** 2).mean())),
-                       "positions": st.getPositions(), "pos_nm": pos_nm,
+                       "positions": st.getPositions(),
+                       "pos_angstrom": np.array(st.getPositions().value_in_unit(unit.angstrom)),
                        "e_bond": e_b, "e_angle": e_a}
 
             rec["reason"] = res["reason"]
