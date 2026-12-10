@@ -106,19 +106,20 @@ class TestTrainers(unittest.TestCase):
         self.assertTrue(os.path.exists(result.best_checkpoint))
         self.assertTrue(os.path.exists(result.log_file))
 
-    def test_load_checkpoint_best_selects_lowest_loss_filename(self):
+    def test_load_checkpoint_best_selects_latest_stage(self):
         trainer = Trainer(device=self.device)
         trainer.set_autoencoder(TinyAutoEncoder, n_atoms=5, latent_dim=2)
 
         ckpt_dir = os.path.join(self.tmp_dir, "manual_ckpts")
         os.makedirs(ckpt_dir, exist_ok=True)
+        # the later stage has the higher loss, e.g. after the weight of a loss term is raised
         torch.save(
-            _checkpoint_payload(trainer.autoencoder, epoch=3, loss=2.0),
-            os.path.join(ckpt_dir, "checkpoint_epoch3_loss2.0.ckpt"),
+            _checkpoint_payload(trainer.autoencoder, epoch=3, loss=1e-03),
+            os.path.join(ckpt_dir, "checkpoint_epoch3_loss1e-03.ckpt"),
         )
         torch.save(
-            _checkpoint_payload(trainer.autoencoder, epoch=7, loss=1e-03),
-            os.path.join(ckpt_dir, "checkpoint_epoch7_loss1e-03.ckpt"),
+            _checkpoint_payload(trainer.autoencoder, epoch=7, loss=2.0),
+            os.path.join(ckpt_dir, "checkpoint_epoch7_loss2.0.ckpt"),
         )
 
         trainer.load_checkpoint(
@@ -178,6 +179,23 @@ class TestTrainers(unittest.TestCase):
         self.assertEqual(second.epoch, 3)
         first.load_checkpoint("last", ckpt_dir)
         self.assertEqual(first.epoch, 1)
+
+    def test_staged_training_loads_best_of_latest_stage(self):
+        ckpt_dir = os.path.join(self.tmp_dir, "ckpts_stages")
+        trainer = self._trained_trainer()
+        trainer.run(epochs=2, log_folder=ckpt_dir, checkpoint_folder=ckpt_dir, verbose=False)
+        trainer.update_optimiser_hyperparameters(lr=1e-4)
+        result = trainer.run(epochs=2, log_folder=ckpt_dir, checkpoint_folder=ckpt_dir, verbose=False)
+
+        best_files = [f for f in os.listdir(ckpt_dir) if f.startswith("checkpoint_epoch")]
+        self.assertEqual(len(best_files), 2)
+
+        fresh = Trainer(device=self.device)
+        fresh.set_autoencoder(TinyAutoEncoder, n_atoms=5, latent_dim=2)
+        fresh.load_checkpoint("best", ckpt_dir, load_optimiser=False)
+        expected = torch.load(result.best_checkpoint, weights_only=True)["epoch"] + 1
+        self.assertEqual(fresh.epoch, expected)
+        self.assertGreaterEqual(fresh.epoch, 3)
 
     def test_update_optimiser_hyperparameters(self):
         trainer = Trainer(device=self.device)

@@ -674,7 +674,7 @@ class Trainer:
         """
         Load checkpoint.
 
-        :param str checkpoint_name: (default: ``'best'``) if ``'best'``, load the best checkpoint of this trainer. If this trainer holds none, checkpoint_folder is searched for the files ``'checkpoint_epoch{epoch}_loss{loss}.ckpt'`` of the selected repeat, and the one with the lowest loss is loaded. If ``'last'``, load the ``last`` checkpoint of the selected repeat. Otherwise, load the file at ``f'{checkpoint_folder}/{checkpoint_name}'``.
+        :param str checkpoint_name: (default: ``'best'``) if ``'best'``, load the best checkpoint of this trainer. If this trainer holds none, checkpoint_folder is searched for the files ``'checkpoint_epoch{epoch}_loss{loss}.ckpt'`` of the selected repeat. A training leaves one such file per stage, i.e. one more whenever hyperparameters change, each being the best checkpoint of its stage. The file of the latest stage, i.e. with the highest epoch, is loaded, since losses are not comparable between stages. If ``'last'``, load the ``last`` checkpoint of the selected repeat. Otherwise, load the file at ``f'{checkpoint_folder}/{checkpoint_name}'``.
         :param str checkpoint_folder:  Folder whithin which to search for checkpoints.
         :param bool load_optimiser: (default: True) Should optimiser state dictionary be loaded.
         :param int repeat: index telling apart the trainers that wrote in checkpoint_folder (0 for the first one, whose files carry no index). If None (default), the index of this trainer is used if it has already written in checkpoint_folder, and 0 otherwise.
@@ -706,7 +706,7 @@ class Trainer:
             else:
                 ckpts = glob.glob(checkpoint_folder + "/checkpoint_*")
                 # checkpoint_epoch{epoch}_loss{loss}.ckpt, with _{repeat} after "checkpoint" for repeats other than the first
-                pattern = re.compile(r"^checkpoint(?:_(\d+))?_epoch\d+_loss(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\.ckpt$")
+                pattern = re.compile(r"^checkpoint(?:_(\d+))?_epoch(\d+)_loss(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\.ckpt$")
                 parsed = []
                 for ckpt in ckpts:
                     match = pattern.search(os.path.basename(ckpt))
@@ -717,22 +717,18 @@ class Trainer:
                     else:
                         file_repeat = int(match.group(1))
                     if file_repeat == selected_repeat:
-                        parsed.append((ckpt, float(match.group(2))))
+                        parsed.append((ckpt, int(match.group(2))))
                 if not parsed:
                     raise FileNotFoundError(
-                        f"No checkpoint files with parseable loss found in '{checkpoint_folder}' for repeat {selected_repeat}"
+                        f"No best checkpoint files found in '{checkpoint_folder}' for repeat {selected_repeat}"
                     )
-                _name = min(parsed, key=lambda item: item[1])[0]
-                if len(parsed) > 1:
-                    # one best checkpoint is left behind whenever the hyperparameters change
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("always")
-                        warnings.warn(
-                            f"{len(parsed)} best checkpoints found in '{checkpoint_folder}' for repeat {selected_repeat}, "
-                            f"loading the one with the lowest loss ({os.path.basename(_name)}). "
-                            "If hyperparameters changed during training, their losses may not be comparable: "
-                            "pass the file name as checkpoint_name to select one."
-                        )
+                # each stage of a training leaves its best checkpoint, the latest stage has the highest epoch
+                latest_epoch = -1
+                _name = None
+                for ckpt, ckpt_epoch in parsed:
+                    if ckpt_epoch > latest_epoch:
+                        latest_epoch = ckpt_epoch
+                        _name = ckpt
         elif checkpoint_name == "last":
             _name = f"{checkpoint_folder}/last{suffix}.ckpt"
         else:

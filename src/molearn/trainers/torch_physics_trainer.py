@@ -78,17 +78,25 @@ class Torch_Physics_Trainer(Trainer):
         ''' 
         results = self.common_step(batch)
         results.update(self.common_physics_step(batch, self._internal['encoded']))
+        results['loss'] = self._get_loss(results)
+        return results
+
+    def _get_loss(self, results):
+        '''
+        Sum of mse_loss and physics_loss, the latter scaled to ``self.psf`` times the mse_loss of the same batch. No gradient flows through the scaling factor.
+
+        :param dict results: losses of a batch, with entries ``'mse_loss'`` and ``'physics_loss'``
+        :returns: the loss, a tensor holding a single value
+        '''
         with torch.no_grad():
             scale = self.psf*results['mse_loss']/(results['physics_loss']+1e-5)
-        final_loss = results['mse_loss']+scale*results['physics_loss']
-        results['loss'] = final_loss
-        return results
+        return results['mse_loss']+scale*results['physics_loss']
 
     def valid_step(self, batch):
         '''
         This method overrides :func:`Trainer.valid_step <molearn.trainers.Trainer.valid_step>` and adds an additional 'Physics_loss' term.
 
-        Differently to :func:`train_step <molearn.trainers.Torch_Physics_Trainer.train_step>` this method sums the logs of mse_loss and physics_loss ``final_loss = torch.log(results['mse_loss'])+scale*torch.log(results['physics_loss'])``
+        The loss combines mse_loss and physics_loss as in :func:`train_step <molearn.trainers.Torch_Physics_Trainer.train_step>`.
 
         Called from super class :func:`Trainer.valid_epoch<molearn.trainer.Trainer.valid_epoch>` on every mini-batch.
 
@@ -99,9 +107,7 @@ class Torch_Physics_Trainer(Trainer):
         '''
         results = self.common_step(batch)
         results.update(self.common_physics_step(batch, self._internal['encoded']))
-        # scale = self.psf*results['mse_loss']/(results['physics_loss']+1e-5)
-        final_loss = results['mse_loss'] + self.psf * results['physics_loss']
-        results['loss'] = final_loss
+        results['loss'] = self._get_loss(results)
         return results
 
 

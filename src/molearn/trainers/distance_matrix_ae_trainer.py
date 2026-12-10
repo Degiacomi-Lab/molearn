@@ -35,6 +35,9 @@ class DistanceMatrix_AE_Trainer_Config:
     dihed_bb_weight: float = 0.0
     dihed_imp_weight: float = 0.0
 
+    # physics_weight multiplies the energy of the decoded structures, in kJ/mol.
+    # physics_inter_weight is the size of the energy term of interpolated structures
+    # relative to the distance matrix term, whatever the value of the energy.
     physics_weight: float = 0.0
     physics_inter_weight: float = 0.0
 
@@ -67,6 +70,8 @@ class DistanceMatrix_AE_Trainer(Trainer):
 
         self.physics_weight = config.physics_weight
         self.physics_inter_weight = config.physics_inter_weight
+        # lowest energy (kJ/mol) used when scaling the energy of interpolated structures
+        self.min_energy = 10.0
 
     @staticmethod
     def calc_dihedral(p0, p1, p2, p3):
@@ -222,10 +227,24 @@ class DistanceMatrix_AE_Trainer(Trainer):
     def train_step(self, batch):
         results = self.common_step(batch)
         results.update(self.common_physics_step(batch, self._internal['encoded']))
-        with torch.no_grad():
-            self.phy_scale = self.physics_inter_weight * (self.dm_weight * results['dm_loss'])/(results['inter_physics_loss'] + 1e5)
+        self.phy_scale = self._get_physics_scale(results)
         results["loss"] = self._get_loss(**results)
         return results
+
+    def _get_physics_scale(self, results):
+        """
+        Factor multiplying the energy of interpolated structures in the loss. It makes
+        this term equal to ``physics_inter_weight`` times the distance matrix term of
+        the same batch. No gradient flows through the factor.
+
+        :param dict results: losses of a batch, with entries ``'dm_loss'`` and ``'inter_physics_loss'``
+        :return: scaling factor, a tensor holding a single value
+        """
+        with torch.no_grad():
+            # energies that are zero, negative or very small cannot be divided by
+            energy = torch.clamp(results['inter_physics_loss'], min=self.min_energy)
+            scale = self.physics_inter_weight * (self.dm_weight * results['dm_loss']) / energy
+        return scale
 
     def valid_epoch(self):
         self.autoencoder.eval()
@@ -251,8 +270,9 @@ class DistanceMatrix_AE_Trainer(Trainer):
     def valid_step(self, batch):
         results = self.common_step(batch)
         results.update(self.common_physics_step(batch, self._internal['encoded']))
-        final_loss = self._get_final_loss(**results)
-        results["loss"] = final_loss
+        # same combination of terms as in train_step
+        self.phy_scale = self._get_physics_scale(results)
+        results["loss"] = self._get_loss(**results)
         return results
     
     def _get_loss(self, **kwargs):
@@ -262,18 +282,6 @@ class DistanceMatrix_AE_Trainer(Trainer):
                 self.phy_scale * kwargs['inter_physics_loss']
         return loss
 
-    def _get_final_loss(self, **kwargs):
-        """Validation loss, with the interpolation term at its configured weight.
-
-        Training rescales the interpolation energy by ``self.phy_scale``, which is
-        derived from the current batch, so it is not comparable between epochs. Checkpoint
-        selection needs a fixed combination, so validation uses the configured weight.
-        """
-        return self.dm_weight * kwargs['dm_loss'] + \
-            self.dihed_weight * kwargs['dihed_loss'] + \
-            self.physics_weight * kwargs['physics_loss'] + \
-            self.physics_inter_weight * kwargs['inter_physics_loss']
-    
     def _get_dm_loss(self, dm1, dm2):
         """
         dm1, dm2 : [B, 1, n, n] distance matrices
