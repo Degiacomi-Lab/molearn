@@ -26,7 +26,7 @@ def pick_platform(preferred=("CUDA", "OpenCL", "CPU")):
     raise RuntimeError("no usable OpenMM platform")
 
 
-def minimise_staged(sim, posgooditions, bonds, angles, unit, block=100, max_iter=1000,
+def minimise_staged(sim, positions, bonds, angles, unit, block=100, max_iter=1000,
                     tolerance=10.0, good_frac=0.005, patience=2, rel_improve=0.02):
     """Minimise in blocks, stopping when backbone bond strain converges or plateaus.
 
