@@ -713,14 +713,18 @@ class MolearnAnalysis:
         :param str/list bounds_from: Name(s) of datasets to use as reference, either as single string, a list of strings, or 'all'
         :param tuple/list bounds: tuple (xmin, xmax, ymin, ymax) or None
         :param float padding: define size of extra spacing around boundary conditions (as ratio of axis dimensions)
+
+        Structures, surfaces and step lengths calculated on a previous grid are discarded.
         """
 
         key = "grid"
+        self._clear_grid_results()
+
         if bounds is None:
             if bounds_from is None:
                 bounds_from = "all"
 
-            bounds = self._get_bounds(bounds_from, exclude=key)
+            bounds = self._get_bounds(bounds_from)
 
         bx = (bounds[1] - bounds[0]) * padding
         by = (bounds[3] - bounds[2]) * padding
@@ -732,6 +736,25 @@ class MolearnAnalysis:
         self.set_encoded(key, stack)
 
         return key
+
+    def _clear_grid_results(self):
+        """
+        Discard everything calculated on the current grid: the structures decoded
+        from it, the dataset :func:`scan_error` builds from them, all surfaces, and
+        the step lengths of :func:`scan_pullback_lengths`.
+        """
+        for grid_key in ("grid", "grid_decoded"):
+            if grid_key in self._encoded:
+                del self._encoded[grid_key]
+            if grid_key in self._decoded:
+                del self._decoded[grid_key]
+            if grid_key in self._datasets:
+                del self._datasets[grid_key]
+
+        self.surfaces.clear()
+
+        if hasattr(self, "step_lengths"):
+            del self.step_lengths
 
     def _get_bounds(self, bounds_from, exclude=["grid", "grid_decoded"]):
         """
@@ -801,7 +824,8 @@ class MolearnAnalysis:
                 structure you want, e.g., analyser.scan_error_from_target(key, index=0)"
                 raise Exception(msg)
 
-            decoded = self.get_decoded("grid")
+            # target and decoded structures are both in Angstrom
+            decoded = self.get_decoded("grid", scale=True)
             if align:
                 crd_ref = as_numpy(target)
                 crd_mdl = as_numpy(decoded)
@@ -810,12 +834,9 @@ class MolearnAnalysis:
                 m.set_current(0)
                 rmsd = np.array([m.rmsd(0, i) for i in range(1, len(m.coordinates))])
             else:
-                rmsd = (
-                    ((decoded - target) ** 2)
-                    .sum(axis=1)
-                    .mean(axis=-1)
-                    .sqrt()
-                )
+                # arrays are [structures, atoms, 3]
+                squared_dist = ((decoded - target) ** 2).sum(axis=2)
+                rmsd = squared_dist.mean(axis=1).sqrt()
             self.surfaces[s_key] = as_numpy(
                 rmsd.reshape(self.n_samples, self.n_samples)
             )
@@ -861,13 +882,21 @@ class MolearnAnalysis:
             grid = self.get_encoded("grid")  # retrieve original grid
             grid_2 = self.get_encoded("grid_decoded")  # retrieve decoded encoded grid
 
-            rmsd = (
-                (((decoded - decoded_2) * self.stdval) ** 2)
-                .sum(axis=1)
-                .mean(axis=-1)
-                .sqrt()
-            )
-            z_drift = ((grid - grid_2) ** 2).mean(axis=2).mean(axis=1).sqrt()
+            # RMSD in Angstrom, arrays are [structures, atoms, 3]
+            difference = (decoded - decoded_2) * self.stdval
+            squared_dist = (difference ** 2).sum(axis=2)
+            rmsd = squared_dist.mean(axis=1).sqrt()
+
+            # one row of latent coordinates per grid point, for both arrays
+            n_points = grid.shape[0]
+            grid = grid.reshape(n_points, -1)
+            grid_2 = grid_2.reshape(n_points, -1)
+            if grid.shape != grid_2.shape:
+                raise ValueError(
+                    f"grid has shape {tuple(grid.shape)}, its re-encoding has shape {tuple(grid_2.shape)}"
+                )
+            # root mean square difference over the latent coordinates of each point
+            z_drift = ((grid - grid_2) ** 2).mean(axis=1).sqrt()
 
             self.surfaces[s_key] = rmsd.reshape(self.n_samples, self.n_samples).numpy()
             self.surfaces[z_key] = z_drift.reshape(

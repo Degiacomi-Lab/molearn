@@ -19,7 +19,10 @@ class ValidRMSDTrainer(OpenMM_Physics_Trainer):
     def valid_step(self, batch):
         results  = super().valid_step(batch)
         #rmsd
-        rmsd = (((batch-self._internal['decoded'])*self.std)**2).sum(dim=1).mean().sqrt()
+        # tensors are [batch, atoms, 3]: squared distance of each atom, in Angstrom
+        difference = (batch-self._internal['decoded'])*self.std
+        squared_dist = (difference**2).sum(dim=2)
+        rmsd = squared_dist.mean().sqrt()
         results['RMSD'] = rmsd # 'valid_' will automatically be prepended onto this in trainer.valid_epoch, to distinguish it from train_step
         return results
 
@@ -63,8 +66,9 @@ class ValidDOPETrainer(OpenMM_Physics_Trainer):
         if not self.calculate_dope:
             # helpfully, we have saved the decoded, and generated (by interpolation) structures in self._internal dict
             # We could calculate dope on either or both
-            #structures = (self._internal['decoded'].permute(0,2,1)*self.std).data.cpu().numpy()
-            structures = (self._internal['generated'].permute(0,2,1)*self.std).data.cpu().numpy()
+            # structures are [batch, atoms, 3], the layout the DOPE score expects
+            #structures = (self._internal['decoded']*self.std).data.cpu().numpy()
+            structures = (self._internal['generated']*self.std).data.cpu().numpy()
             for f in structures:
                 if np.isfinite(f).all():
                     self.interp_dope_scores.append(self.dope_score_class.get_score(f, refine=False))

@@ -112,7 +112,9 @@ class AutoEncoder(nn.Module):
         grad_needed = torch.is_grad_enabled()
         with torch.enable_grad():
             g = self.decode(latent.requires_grad_())
-            L_inner = ((g-structure)**2).sum(1).mean()
+            # tensors are [batch, atoms, 3]: mean squared displacement of the atoms
+            squared_dist = ((g-structure)**2).sum(2)
+            L_inner = squared_dist.mean()
             grad = torch.autograd.grad(L_inner, [latent], create_graph=grad_needed, retain_graph=grad_needed)[0]
         return latent - grad
 

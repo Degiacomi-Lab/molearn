@@ -274,12 +274,10 @@ class MolearnGUI:
         if self.MA is None or len(crd) == 0:
             return
 
-        crd = crd.reshape((1, len(crd), 2))
-        
         # generate structures along path
         t = time.time()
         gen = self.MA.generate(crd)
-        print(f'{crd.shape[1]} struct. in {time.time()-t:.4f} sec.')
+        print(f'{len(crd)} struct. in {time.time()-t:.4f} sec.')
 
         # display generated structures
         self.mymol.load_new(gen)
@@ -451,7 +449,6 @@ class MolearnGUI:
             if self.MA is None or len(crd) == 0:
                 return
 
-            crd = crd.reshape((1, len(crd), 2))
             self.write_pdb(fname, crd)
 
     def write_pdb(self, fname, crd):
@@ -459,7 +456,7 @@ class MolearnGUI:
         generate the structures associated with a path, and save them as a multiPDB file
 
         :param str fname: name of the PDB file to write
-        :param numpy.array crd: latent space coordinates, as a 1xNx2 array
+        :param numpy.array crd: latent space coordinates, as a Nx2 array
         '''
 
         gen = self.MA.generate(crd)
