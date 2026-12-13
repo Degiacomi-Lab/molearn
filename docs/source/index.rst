@@ -22,6 +22,7 @@ define a training protocol, and analyse the resulting trained model.
    data
    loss_functions
    models
+   dmae
    trainers
    scoring
    analysis

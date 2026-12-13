@@ -1,4 +1,4 @@
-"""Train the distance-matrix autoencoder (DistanceMatrix_AE) with DistanceMatrix_AE_Trainer.
+"""Train the distance-matrix autoencoder (ConvDM_AE) with ConvDM_AE_Trainer.
 
 The encoder reads an inter-atomic distance matrix and the decoder emits Cartesian
 coordinates, so the model is invariant to rotation and translation by construction.
@@ -12,9 +12,9 @@ sys.path.insert(0, os.path.join(os.path.abspath(os.pardir), "src"))
 import torch
 
 from molearn.data import PDBData
-from molearn.models import DistanceMatrix_AE
-from molearn.trainers import (DistanceMatrix_AE_Trainer,
-                              DistanceMatrix_AE_Trainer_Config)
+from molearn.models import ConvDM_AE
+from molearn.trainers import (ConvDM_AE_Trainer,
+                              ConvDM_AE_Trainer_Config)
 
 
 def main():
@@ -26,7 +26,7 @@ def main():
     data.fix_terminal()
     data.atomselect(atoms=["N", "CA", "CB", "C", "O"])
     data.prepare_dataset()
-    data.write_statistics("DMAE_data_statistics.json")
+    data.write_statistics("ConvDM_AE_data_statistics.json")
     n_atoms = data.dataset.shape[1]
     print(f"{len(data.dataset)} frames, {n_atoms} atoms")
 
@@ -35,7 +35,7 @@ def main():
 
     # This trainer requires a config object to specify the loss function weights. The default values are reasonable, but you may want to tune them for your system.
     # Physics is off here to keep the example quick -- setphysics_weight and call trainer.prepare_physics() to enable it.
-    config = DistanceMatrix_AE_Trainer_Config(
+    config = ConvDM_AE_Trainer_Config(
         dm_weight=1.0,
         local_k=4,
         local_weight=0.9,
@@ -47,7 +47,7 @@ def main():
         physics_inter_weight=0.0,
     )
 
-    trainer = DistanceMatrix_AE_Trainer(dm_dim=n_atoms, device=device, config=config)
+    trainer = ConvDM_AE_Trainer(dm_dim=n_atoms, device=device, config=config)
     # manual_seed makes a run replicable: it fixes which structures form the
     # training and validation sets, and the training set is visited in the
     # same order at every epoch (it is not reshuffled).
@@ -59,7 +59,7 @@ def main():
         save_indices=False,
     )
 
-    trainer.set_autoencoder(DistanceMatrix_AE, dm_dim=n_atoms, latent_dim=2,
+    trainer.set_autoencoder(ConvDM_AE, dm_dim=n_atoms, latent_dim=2,
                             fold_symmetric=True)
     n_params = sum(p.numel() for p in trainer.autoencoder.parameters())
     print(f"autoencoder: {n_params:,} parameters")
@@ -70,8 +70,8 @@ def main():
     fit_results = trainer.run(
         epochs=3,
         log_filename="log.dat",
-        log_folder="DMAE_checkpoints",
-        checkpoint_folder="DMAE_checkpoints",
+        log_folder="ConvDM_AE_checkpoints",
+        checkpoint_folder="ConvDM_AE_checkpoints",
         verbose=True,
     )
     print(fit_results)

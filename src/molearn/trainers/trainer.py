@@ -425,20 +425,22 @@ class Trainer:
         log_folder="checkpoint_folder",
         checkpoint_folder="checkpoint_folder",
         verbose=None,
+        max_epochs=None,
     ):
         """
         Train until convergence. This method will call :func:`Trainer.run <molearn.trainers.Trainer.run>` in a loop until the training has converged.
-        The training will stop when the validation loss has not improved for ``patience`` epochs.
+        The training will stop when the validation loss has not improved for ``patience`` epochs, or after ``max_epochs`` epochs if given.
 
         :param int patience: how many epochs to wait before stopping training if the validation loss has not improved.
         :param str log_filename: the name of the log file.
         :param str log_folder: the folder in which the log file will be saved.
         :param str checkpoint_folder: the folder in which the checkpoint will be saved.
         :param bool verbose: if True, the epoch logs will be printed as well as written to log_filename
+        :param int max_epochs: (default: None) upper bound on the number of epochs of this call, as a safety cap. No bound if None.
         :returns: :class:`FitResult` with information about the training run.
         """
         return self._train_loop(
-            max_epochs=None,
+            max_epochs=max_epochs,
             patience=patience,
             log_filename=log_filename,
             log_folder=log_folder,
@@ -647,6 +649,7 @@ class Trainer:
                 "atoms": self._data.atoms,
                 "std": to_primitive(self.std),
                 "mean": to_primitive(self.mean),
+                **self._checkpoint_extras(),
             },
             last_checkpoint_path,
         )
@@ -667,6 +670,14 @@ class Trainer:
             if self.progress.best_checkpoint is None:
                 raise RuntimeError("No best checkpoint available to mark as converged")
             shutil.copyfile(self.progress.best_checkpoint, filename)
+
+    def _checkpoint_extras(self):
+        """
+        Additional entries saved in every checkpoint. Subclasses override this to store what their network or training needs beyond the defaults.
+
+        :return: dict merged into the checkpoint dictionary
+        """
+        return {}
 
     def load_checkpoint(
         self, checkpoint_name="best", checkpoint_folder="", load_optimiser=True, weights_only=True, repeat=None
