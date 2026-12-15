@@ -83,6 +83,25 @@ class TestDMAELosses(unittest.TestCase):
         self.assertGreater(lp(-63, -43), lp(63, 43) + 2.0, "alpha_R not favoured over its mirror")
         self.assertGreater(lp(-120, 130), lp(0, -120) + 2.0, "beta not favoured over a forbidden region")
 
+    def test_lookup_returns_bin_value_at_bin_centre(self):
+        n = 72
+        logp = torch.zeros(n, n)
+        logp[20, 50] = 1.0
+        logp[0, n - 1] = 2.0                      # a bin next to the periodic boundary
+        grid = {"logp": logp, "nbins": n}
+        width = 2 * torch.pi / n
+        for (i, j), expected in (((20, 50), 1.0), ((0, n - 1), 2.0)):
+            phi = -torch.pi + (i + 0.5) * width
+            psi = -torch.pi + (j + 0.5) * width
+            value = rama_prior.lookup(torch.tensor([[[phi, psi]]]), grid)
+            self.assertAlmostEqual(float(value), expected, places=4)
+
+    def test_quantile_matches_torch(self):
+        values = torch.randn(1001, generator=torch.Generator().manual_seed(0))
+        for q in (0.0, 0.01, 0.5, 1.0):
+            self.assertAlmostEqual(rama_prior._quantile(values, q),
+                                   float(torch.quantile(values, q)), places=5)
+
     def test_mirror(self):
         x = self.X[:8]
         m = x * torch.tensor([-1.0, 1.0, 1.0])

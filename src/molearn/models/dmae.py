@@ -171,11 +171,14 @@ class Decoder(nn.Module):
     A linear layer produces ``seed_len`` feature vectors, which are upsampled by factors
     of two to ``n_res`` and refined by ``n_blocks`` residual blocks. A shared 1x1
     convolution then emits the four backbone atoms of each residue from its feature
-    vector.
+    vector. The sequence can only be upsampled, so for a protein shorter than
+    ``seed_len`` the initial sequence has ``n_res`` vectors.
     """
 
     def __init__(self, n_res, latent_dim, width=256, n_blocks=6, seed_len=28):
         super().__init__()
+        if seed_len > n_res:
+            seed_len = n_res
         self.n_res, self.seed_len, self.width = n_res, seed_len, width
         self.from_latent = nn.Linear(latent_dim, width * seed_len)
 
@@ -217,7 +220,8 @@ class DMAE(nn.Module):
     :param float spacing_power: exponent of the radial basis centre spacing.
     :param int width: channel width of the decoder.
     :param int n_blocks: residual blocks in the decoder.
-    :param int seed_len: length of the decoder's initial feature sequence.
+    :param int seed_len: length of the decoder's initial feature sequence, reduced to
+        ``n_res`` for a protein shorter than this.
     :param mean_structure: ``[4 * n_res, 3]`` structure, in Angstrom, added to the decoder
         output. Zeros if omitted; it is stored as a buffer, so a checkpoint restores it.
     """

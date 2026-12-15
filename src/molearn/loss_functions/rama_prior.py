@@ -74,8 +74,25 @@ def build_density(coords, nbins=72, smooth_bins=1.5, chunk=512):
     for s in range(0, len(coords), chunk):
         p = phi_psi_pairs(torch.as_tensor(coords[s:s + chunk], dtype=torch.float32))
         vals.append(lookup(p, grid).reshape(-1))
-    grid['floor'] = float(torch.quantile(torch.cat(vals), 0.01))
+    grid['floor'] = _quantile(torch.cat(vals), 0.01)
     return grid
+
+
+def _quantile(values, q):
+    """Quantile ``q`` (between 0 and 1) of a 1-D tensor, with linear interpolation.
+
+    Sorting has no limit on the number of values, unlike ``torch.quantile``, so this
+    works for any size of training set.
+    """
+    ordered, _ = torch.sort(values.reshape(-1))
+    position = q * (ordered.numel() - 1)
+    lower = int(position)
+    if lower + 1 < ordered.numel():
+        upper = lower + 1
+    else:
+        upper = lower
+    weight = position - lower
+    return float(ordered[lower] * (1.0 - weight) + ordered[upper] * weight)
 
 
 def lookup(pairs, grid):
@@ -87,9 +104,12 @@ def lookup(pairs, grid):
     logp = grid['logp'].to(pairs.device)
     n = logp.shape[-1]
     tiled = logp.repeat(3, 3)[None, None]                  # [1, 1, 3n, 3n]
-    # angle -> position in the centre tile -> grid_sample's [-1, 1]
+    # u counts bins from the left edge of the tiled map: -180 deg is the left edge of the
+    # centre tile (u = n), and the centre of bin i is at u = n + i + 0.5
     u = (pairs / (2 * PI) + 0.5) * n + n
-    g = (u + 0.5) / (1.5 * n) - 1.0
+    # with align_corners=False, grid_sample places -1 and +1 on the outer edges of the
+    # map, which is 3n bins wide
+    g = u / (1.5 * n) - 1.0
     # grid_sample indexes (x, y) = (last dim, second-to-last) = (psi, phi)
     samp = torch.stack([g[..., 1], g[..., 0]], dim=-1).unsqueeze(1)   # [B, 1, K, 2]
     out = F.grid_sample(tiled.expand(pairs.shape[0], -1, -1, -1), samp,

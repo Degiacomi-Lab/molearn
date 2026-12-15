@@ -58,6 +58,14 @@ class TestDMAEModel(unittest.TestCase):
             self.assertTrue(torch.allclose(self.model.encode(self.X), self.model.encode(x2),
                                            atol=1e-3))
 
+    def test_protein_shorter_than_seed_len(self):
+        model = DMAE(n_res=10, latent_dim=2, dim=32, heads=4, n_layers=1, width=32,
+                     n_blocks=1, d_max=30.0).eval()
+        self.assertEqual(model.decoder.seed_len, 10)
+        with torch.no_grad():
+            out = model.decode(torch.zeros(2, 2))
+        self.assertEqual(tuple(out.shape), (2, 40, 3))
+
     def test_input_checks(self):
         with self.assertRaises(ValueError):
             DMAE(n_res=10)                                   # d_max missing
