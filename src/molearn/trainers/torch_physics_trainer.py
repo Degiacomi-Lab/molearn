@@ -27,12 +27,20 @@ class Torch_Physics_Trainer(Trainer):
         Called from both :func:`train_step <molearn.trainers.Torch_Physics_Trainer.train_step>` and :func:`valid_step <molearn.trainers.Torch_Physics_Trainer.valid_step>`.
         Takes random interpolations between adjacent samples latent vectors. These are decoded (decoded structures saved as ``self._internal['generated'] = generated if needed elsewhere) and the energy terms calculated with ``self.physics_loss``.
 
-        :param torch.Tensor batch: tensor of shape [batch_size, 3, n_atoms]. Give access to the mini-batch of structures. This is used to determine ``n_atoms``
-        :param torch.Tensor latent: tensor shape [batch_size, 2, 1]. Pass the encoded vectors of the mini-batch.
+        :param torch.Tensor batch: tensor of shape [batch_size, n_atoms, 3]. Give access to the mini-batch of structures. This is used to determine ``n_atoms``
+        :param torch.Tensor latent: tensor with the encoded vectors of the mini-batch, batch_size along its first axis.
         '''
-        alpha = torch.rand(int(len(batch)//2), 1, 1).type_as(latent)
+        n_pairs = len(batch) // 2
+        if n_pairs == 0:
+            # a single structure has no neighbour to interpolate with
+            zero = torch.zeros((), device=batch.device)
+            return {'physics_loss': zero, 'bond_energy': zero, 'angle_energy': zero, 'torsion_energy': zero}
+
+        # one random weight per pair, whatever the number of axes of the latent vectors
+        alpha_shape = [n_pairs] + [1] * (latent.dim() - 1)
+        alpha = torch.rand(alpha_shape).type_as(latent)
         latent_interpolated = (1-alpha)*latent[:-1:2] + alpha*latent[1::2]
-        generated = self.autoencoder.decode(latent_interpolated)[:, :, :batch.size(2)]
+        generated = self.autoencoder.decode(latent_interpolated)[:, :batch.size(1), :]
         bond, angle, torsion = self.physics_loss._roll_bond_angle_torsion_loss(generated*self.std)
         n = len(generated)
         bond/=n
@@ -64,36 +72,42 @@ class Torch_Physics_Trainer(Trainer):
 
         Called from :func:`Trainer.train_epoch <molearn.trainers.Trainer.train_epoch>`.
 
-        :param torch.Tensor batch: tensor shape [Batch size, 3, Number of Atoms]. A mini-batch of protein frames normalised. To recover original data multiple by ``self.std``.
+        :param torch.Tensor batch: tensor shape [Batch size, Number of Atoms, 3]. A mini-batch of protein frames normalised. To recover original data multiple by ``self.std``.
         :returns: Return loss. The dictionary must contain an entry with key ``'loss'`` that :func:`self.train_epoch <molearn.trainers.Trainer.train_epoch>` will call ``result['loss'].backwards()`` to obtain gradients.
         :rtype: dict
         ''' 
         results = self.common_step(batch)
         results.update(self.common_physics_step(batch, self._internal['encoded']))
+        results['loss'] = self._get_loss(results)
+        return results
+
+    def _get_loss(self, results):
+        '''
+        Sum of mse_loss and physics_loss, the latter scaled to ``self.psf`` times the mse_loss of the same batch. No gradient flows through the scaling factor.
+
+        :param dict results: losses of a batch, with entries ``'mse_loss'`` and ``'physics_loss'``
+        :returns: the loss, a tensor holding a single value
+        '''
         with torch.no_grad():
             scale = self.psf*results['mse_loss']/(results['physics_loss']+1e-5)
-        final_loss = results['mse_loss']+scale*results['physics_loss']
-        results['loss'] = final_loss
-        return results
+        return results['mse_loss']+scale*results['physics_loss']
 
     def valid_step(self, batch):
         '''
         This method overrides :func:`Trainer.valid_step <molearn.trainers.Trainer.valid_step>` and adds an additional 'Physics_loss' term.
 
-        Differently to :func:`train_step <molearn.trainers.Torch_Physics_Trainer.train_step>` this method sums the logs of mse_loss and physics_loss ``final_loss = torch.log(results['mse_loss'])+scale*torch.log(results['physics_loss'])``
+        The loss combines mse_loss and physics_loss as in :func:`train_step <molearn.trainers.Torch_Physics_Trainer.train_step>`.
 
         Called from super class :func:`Trainer.valid_epoch<molearn.trainer.Trainer.valid_epoch>` on every mini-batch.
 
-        :param torch.Tensor batch: Tensor of shape [Batch size, 3, Number of Atoms]. A mini-batch of protein frames normalised. To recover original data multiple by ``self.std``.
+        :param torch.Tensor batch: Tensor of shape [Batch size, Number of Atoms, 3]. A mini-batch of protein frames normalised. To recover original data multiple by ``self.std``.
         :returns:  Return loss. The dictionary must contain an entry with key ``'loss'`` that will be the score via which the best checkpoint is determined.
         :rtype: dict
 
         '''
         results = self.common_step(batch)
         results.update(self.common_physics_step(batch, self._internal['encoded']))
-        # scale = self.psf*results['mse_loss']/(results['physics_loss']+1e-5)
-        final_loss = results['mse_loss'] + self.psf * results['physics_loss']
-        results['loss'] = final_loss
+        results['loss'] = self._get_loss(results)
         return results
 
 

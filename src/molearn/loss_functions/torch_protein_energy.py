@@ -26,7 +26,7 @@ class TorchProteinEnergy():
         ``TorchProteinEnergy.get_energy(x)`` method
 
         :param frame: Example coordinates of the structure in a torch array. The interatomic distance will be used to determine the connectivity of the atoms.
-            Coordinates should be of ``shape [3, N]`` where N is the number of atoms.
+            Coordinates should be of ``shape [N, 3]`` where N is the number of atoms.
             If ``padded_residues = True`` then Coordinates should be of ``shape [R, M, 3]`` where R is the number of residues
             and M is the maximum number of atoms in a residue.
         :param pdb_atom_names: Array of ``shape [N, 2]`` containing the pdb atom names in ``pdb_atom_names[:, 0]`` and residue names in ``pdb_atom_names[:, 1]``. If
@@ -54,7 +54,7 @@ class TorchProteinEnergy():
 
     def get_energy(self, x, nonbonded=False):
         '''
-            :param x: tensor of shape [B, 3, N] where B is batch_size, N is number of atoms. If padded_residues = True then tensor of shape [B, R, M, 3] where B is R is number of Residues and M is
+            :param x: tensor of shape [B, N, 3] where B is batch_size, N is number of atoms. If padded_residues = True then tensor of shape [B, R, M, 3] where B is R is number of Residues and M is
                 the maximum number of atoms in a residue.
             :param nonbonded: Boolean (default False), Whether to return a softened nonbonded energy
             :returns: ``float`` Bond energy (average over batch)
@@ -162,7 +162,7 @@ class TorchProteinEnergy():
             self._nb_loss = self._cdist_nb
 
     def _padded_indexed_init(self, frame, pdb_atom_names, NB='full'):
-        from molearn import get_conv_pad_res
+        from molearn.loss_functions.torch_protein_energy_utils import get_conv_pad_res
         (bond_idxs, bond_para,
              angle_idxs, angle_para, angle_mask, ij_jk,
              torsion_idxs, torsion_para, torsion_mask, ij_jk_kl,
@@ -213,8 +213,8 @@ class TorchProteinEnergy():
         u1 = v[:,self.ij_jk_kl[0]]*self.torsion_mask[0].view(1, -1, 1)
         u2 = v[:,self.ij_jk_kl[1]]*self.torsion_mask[1].view(1, -1, 1)
         u3 = v[:,self.ij_jk_kl[2]]*self.torsion_mask[2].view(1, -1, 1)
-        u12=torch.cross(u1,u2)
-        u23=torch.cross(u2,u3)
+        u12=torch.cross(u1, u2, dim=2)
+        u23=torch.cross(u2, u3, dim=2)
         t3=torch.atan2(u2.norm(dim=2)*((u1*u23).sum(dim=2)),(u12*u23).sum(dim=2))
         p = self.torsion_para
         tloss=((p[:,1]/p[:,0])*(1+torch.cos((p[:,3]*t3.unsqueeze(2))-p[:,2]))).sum()
@@ -222,7 +222,7 @@ class TorchProteinEnergy():
         return bloss/bs, aloss/bs, tloss/bs
     
     def _cdist_nb_full(self, x, cutoff=9.0, mask=False):
-        dmat = torch.cdist(x.permute(0,2,1),x.permute(0,2,1))
+        dmat = torch.cdist(x, x)
         dmat6 = (self._warp_domain(dmat, 1.9)**6)
         LJpB = self.vdw_B/dmat6
         LJpA = self.vdw_A/(dmat6**2)
@@ -230,7 +230,7 @@ class TorchProteinEnergy():
         return torch.nansum(LJpA-LJpB+Cp)
 
     def _cdist_nb(self, x, cutoff=9.0, mask=False):
-        dmat = torch.cdist(x.permute(0, 2, 1),x.permute(0, 2, 1))
+        dmat = torch.cdist(x, x)
         LJp = self.vdw_A/(self._warp_domain(dmat, 1.9)**12)
         Cp = (self.q1q2/self._warp_domain(dmat, 0.4))
         return torch.nansum(LJp+Cp)
@@ -239,7 +239,8 @@ class TorchProteinEnergy():
         return torch.nn.functional.elu(x-k, 1.0)+k
 
     def _conv_bond_loss(self, x):
-        # x shape[B, 3, N]
+        # x shape [B, N, 3]. A convolution runs along the last axis, so the atoms are moved there: [B, 3, N]
+        x = x.permute(0, 2, 1)
         loss=torch.tensor(0.0).float().to(self.device)
         for i, weight in enumerate(self.b_weights):
             y = torch.nn.functional.conv1d(x, weight.view(1, 1, -1).repeat(3, 1, 1).to(self.device), groups=3, padding=(len(weight)-2))
@@ -247,7 +248,8 @@ class TorchProteinEnergy():
         return loss
 
     def _conv_angle_loss(self, x):
-        # x shape[X, 3, N]
+        # x shape [B, N, 3]. A convolution runs along the last axis, so the atoms are moved there: [B, 3, N]
+        x = x.permute(0, 2, 1)
         loss=torch.tensor(0.0).float().to(self.device)
         for i, weight in enumerate(self.a_weights):
             v1 = torch.nn.functional.conv1d(x, weight[0].view(1, 1, -1).repeat(3, 1, 1).to(self.device), groups=3, padding=(len(weight[0])-3))
@@ -259,47 +261,48 @@ class TorchProteinEnergy():
         return loss
 
     def _conv_torsion_loss(self, x):
-        # x shape[X, 3, N]
+        # x shape [B, N, 3]. A convolution runs along the last axis, so the atoms are moved there: [B, 3, N]
+        x = x.permute(0, 2, 1)
         loss=torch.tensor(0.0).float().to(self.device)
         for i, weight in enumerate(self.t_weights):
             b1 = torch.nn.functional.conv1d(x, weight[0].view(1, 1, -1).repeat(3, 1, 1).to(self.device), groups=3, padding=(len(weight[0])-4))  # i-j
             b2 = torch.nn.functional.conv1d(x, weight[1].view(1, 1, -1).repeat(3, 1, 1).to(self.device), groups=3, padding=(len(weight[1])-4))  # j-k
             b3 = torch.nn.functional.conv1d(x, weight[2].view(1, 1, -1).repeat(3, 1, 1).to(self.device), groups=3, padding=(len(weight[2])-4))  # l-k
-            c32 = torch.cross(b3,b2)
-            c12 = torch.cross(b1,b2)
-            torsion = torch.atan2((b2*torch.cross(c32,c12)).sum(dim=1),
+            c32 = torch.cross(b3, b2, dim=1)
+            c12 = torch.cross(b1, b2, dim=1)
+            torsion = torch.atan2((b2*torch.cross(c32, c12, dim=1)).sum(dim=1),
                                   b2.norm(dim=1)*((c12*c32).sum(dim=1)))
             p = self.t_para[i,:,:,:].unsqueeze(0)
             loss+=((p[:,:,1]/p[:, :, 0])*(1+torch.cos((p[:, :, 3]*torsion.unsqueeze(2))-p[:, :, 2]))).sum()
         return loss
 
     def _roll_bond_angle_torsion_loss(self, x):
-        # x.shape [5,3,2145]
+        # x shape [B, N, 3]: atoms along axis 1, coordinates along axis 2
         bloss = torch.tensor(0.0).float().to(self.device)
         aloss = torch.tensor(0.0).float().to(self.device)
         tloss = torch.tensor(0.0).float().to(self.device)
         v = []
         for i, diff in enumerate(self.brdiff):
-            v.append(x-x.roll(-diff,2))
-            bloss+=(((v[-1].norm(dim=1)-self.br_equil[i])**2)*self.br_force[i]).sum()
+            v.append(x-x.roll(-diff, 1))
+            bloss+=(((v[-1].norm(dim=2)-self.br_equil[i])**2)*self.br_force[i]).sum()
 
         for i, diff in enumerate(self.ardiff):
-            v1 = self.arsign[i][0]*(v[diff[0]].roll(-self.arroll[i][0],2))
-            v2 = self.arsign[i][1]*(v[diff[1]].roll(-self.arroll[i][1],2))
-            xyz = torch.sum(v1*v2, dim=1)/(torch.norm(v1, dim=1)*torch.norm(v2, dim=1))
+            v1 = self.arsign[i][0]*(v[diff[0]].roll(-self.arroll[i][0], 1))
+            v2 = self.arsign[i][1]*(v[diff[1]].roll(-self.arroll[i][1], 1))
+            xyz = torch.sum(v1*v2, dim=2)/(torch.norm(v1, dim=2)*torch.norm(v2, dim=2))
             theta = torch.acos(torch.clamp(xyz, min=-0.999999, max=0.999999)) 
             energy=(self.ar_force[i]*((theta-self.ar_equil[i])**2))
             sum_e = energy.sum()
             aloss += (sum_e)
 
         for i, diff in enumerate(self.trdiff):
-            b1 = self.trsign[i][0]*(v[diff[0]].roll(-self.trroll[i][0], 2))
-            b2 = self.trsign[i][1]*(v[diff[1]].roll(-self.trroll[i][1], 2))
-            b3 = self.trsign[i][2]*(v[diff[2]].roll(-self.trroll[i][2], 2))
-            c32 = torch.cross(b3,b2)
-            c12 = torch.cross(b1,b2)
-            torsion = torch.atan2((b2*torch.cross(c32,c12)).sum(dim=1),
-                                  b2.norm(dim=1)*((c12*c32).sum(dim=1)))
+            b1 = self.trsign[i][0]*(v[diff[0]].roll(-self.trroll[i][0], 1))
+            b2 = self.trsign[i][1]*(v[diff[1]].roll(-self.trroll[i][1], 1))
+            b3 = self.trsign[i][2]*(v[diff[2]].roll(-self.trroll[i][2], 1))
+            c32 = torch.cross(b3, b2, dim=2)
+            c12 = torch.cross(b1, b2, dim=2)
+            torsion = torch.atan2((b2*torch.cross(c32, c12, dim=2)).sum(dim=2),
+                                  b2.norm(dim=2)*((c12*c32).sum(dim=2)))
             p = self.tr_para[i].unsqueeze(0)
             tloss += (((p[:, :, 1]/p[:, :, 0])*(1+torch.cos((p[:, :, 3]*torsion.unsqueeze(2))-p[:, :, 2]))).sum())
         return bloss, aloss, tloss

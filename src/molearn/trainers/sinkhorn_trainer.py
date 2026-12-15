@@ -149,7 +149,7 @@ class Sinkhorn_Trainer():
     def train_step(self):
         data = self.train_data
         z = torch.randn(data.shape[0], self.latent_dim,1).to(self.device)
-        structures = self.decoder(z)[:,:,:data.shape[2]]
+        structures = self.decoder(z)[:, :data.shape[1], :]
         loss = self.sinkhorn(structures.reshape(structures.size(0), -1), data.reshape(data.size(0), -1))
         return dict(loss=loss)
 
@@ -157,7 +157,7 @@ class Sinkhorn_Trainer():
         with torch.no_grad():
             data = self.valid_data
             z = torch.randn(data.shape[0], self.latent_dim).to(self.device)
-            structures = self.decoder(z)[:,:,:data.shape[2]]
+            structures = self.decoder(z)[:, :data.shape[1], :]
             loss = self.sinkhorn(structures.reshape(structures.size(0), -1), data.reshape(data.size(0), -1))
             energy = self.physics_loss(structures)
             energy[energy.isinf()] = 1e35
@@ -165,14 +165,14 @@ class Sinkhorn_Trainer():
             energy = energy.nanmean()
 
         z_0 = torch.zeros_like(z).requires_grad_()
-        structures_0 = self.decoder(z_0)[:, :, :data.shape[2]]
-        inner_loss = ((structures_0-data)**2).sum(1).mean()
+        structures_0 = self.decoder(z_0)[:, :data.shape[1], :]
+        inner_loss = ((structures_0-data)**2).sum(2).mean()
         encoded = -torch.autograd.grad(inner_loss, [z_0], create_graph=True, retain_graph=True)[0]
         with torch.no_grad():
-            structures_encoded = self.decoder(encoded)[:,:,:data.shape[2]]
+            structures_encoded = self.decoder(encoded)[:, :data.shape[1], :]
         se = (structures_encoded-data)**2
         mse_loss = se.mean()
-        rmsd = se.sum(1).mean().sqrt()*self.std
+        rmsd = se.sum(2).mean().sqrt()*self.std
         if time()-self.save_time>120.:
             # coords = []
             with torch.no_grad():
@@ -186,9 +186,9 @@ class Sinkhorn_Trainer():
                 zinterp =(1-ts)*z1 + ts*z2
                 if zinterp.shape == (2,frames):
                     zinterp = zinterp.permute(1,0)
-                interp_structures = self.decoder(zinterp)[:, :, :data.shape[2]]
+                interp_structures = self.decoder(zinterp)[:, :data.shape[1], :]
             mol = deepcopy(self.mol)
-            mol.coordinates = (interp_structures.permute(0, 2, 1)*self.std).detach().cpu().numpy()
+            mol.coordinates = (interp_structures*self.std).detach().cpu().numpy()
             mol.write_pdb('sample_interp.pdb', split_struc=False)
             self.save_time = time()
 
@@ -248,12 +248,12 @@ class Sinkhorn_Trainer():
         self.step = step
 
     def get_extrema(self):
-        # self.train_data [B, 3, N]
+        # self.valid_data [B, N, 3]
         if hasattr(self, '_extrema'):
             return self._extrema
         a = self.valid_data
         B = a.shape[0]
         with torch.no_grad():
-            m = ((a.repeat_interleave(B,dim=0)-a.repeat(B, 1, 1))**2).sum(1).mean(-1).argmax()
+            m = ((a.repeat_interleave(B,dim=0)-a.repeat(B, 1, 1))**2).sum(2).mean(-1).argmax()
         self._extrema = (m//B, m % B)
         return self._extrema

@@ -391,10 +391,9 @@ class openmm_energy(torch.nn.Module):
         super().__init__()
         self.openmmplugin = OpenmmPluginScore(mol, **kwargs)
         self.clamp = clamp
-        if std != 1.0:
-            self.std = std/10
-        else:
-            self.std = 1.0
+        # x*std is in Angstrom (std is 1.0 for data that is not standardised),
+        # OpenMM expects nanometres
+        self.std = std/10
         if self.clamp is not None:
             self.forward = self._clamp_forward
         else:

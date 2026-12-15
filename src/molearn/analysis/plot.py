@@ -690,33 +690,54 @@ def plot_inversion_surface(MA, plot_data=None, levels=10, cmap='gist_heat_r', fn
     plt.show()
 
 
-def plot_analysis_surface(MA, dataset, cmap='gist_heat_r', fname=None, **kwargs):
+def plot_analysis_surface(MA, dataset, surface=None, index=None, cmap='gist_heat_r', fname=None, **kwargs):
     """
-    Plot a specific dataset overlayed on its analysis surface.
+    Plot a specific dataset overlayed on an analysis surface.
 
     :param MolearnAnalysis MA: Analysis instance containing latent grid axes and the requested surface entry.
-    :param str dataset: Key identifying the surface to render. Use :meth:`MolearnAnalysis.scan_dataset`
-                        (or similar) to populate ``MA.surfaces[dataset]`` beforehand.
+    :param str dataset: Key of the dataset to highlight, as registered with :meth:`MolearnAnalysis.set_dataset`.
+    :param str surface: Key of the surface to render, among those in ``MA.surfaces``. If None (default), the RMSD from
+                        the dataset is rendered, i.e. the surface produced by :meth:`MolearnAnalysis.scan_error_from_target`.
+    :param int index: Index of the structure of the dataset that the RMSD is measured from, as passed
+                      to :meth:`MolearnAnalysis.scan_error_from_target`. Only used if surface is None.
     :param str cmap: Matplotlib colormap name applied to the surface.
     :param Path fname: Destination path for the saved figure. When omitted the plot is displayed only.
 
     :return: None
     """
 
-    if dataset not in MA.surfaces:
-        raise ValueError(
-            f"Dataset {dataset} not present in surfaces. Run MA.scan_dataset('{dataset}') first."
-        )
+    if surface is None:
+        if index is None:
+            surface = f"RMSD_from_{dataset}"
+            scan_call = f"MA.scan_error_from_target('{dataset}')"
+        else:
+            surface = f"RMSD_from_{dataset}_index_{index}"
+            scan_call = f"MA.scan_error_from_target('{dataset}', index={index})"
+        if surface not in MA.surfaces:
+            raise ValueError(
+                f"Surface '{surface}' not available. Run {scan_call} first, "
+                "or pass the key of an available surface with the surface parameter."
+            )
+    else:
+        if surface not in MA.surfaces:
+            raise ValueError(
+                f"Surface '{surface}' not available. Available surfaces: {', '.join(MA.surfaces)}"
+            )
 
     cmap_obj = mpl.cm.get_cmap(name=cmap)
-    data = MA.surfaces[dataset]
+    data = MA.surfaces[surface]
+    if data.ndim != 2:
+        raise ValueError(f"Surface '{surface}' has shape {data.shape}, a single value per grid point is expected")
     xvals = _latent_edge(MA.xvals)
     yvals = _latent_edge(MA.yvals)
 
     fig, ax = plt.subplots(figsize=(10, 6))
     mesh = ax.pcolormesh(xvals, yvals, data, cmap=cmap_obj, shading='auto')
 
-    for encoded in MA._encoded.values():
+    for key, encoded in MA._encoded.items():
+        # the grid points are the surface itself, and are not overlaid
+        if key.startswith("grid"):
+            continue
         coords = _to_numpy(encoded).squeeze()
         ax.scatter(x=coords[:, 0], y=coords[:, 1], marker='o', s=0.5, c='white')
 
@@ -739,7 +760,10 @@ def plot_analysis_surface(MA, dataset, cmap='gist_heat_r', fname=None, **kwargs)
     ])
     cb = fig.colorbar(mesh, cax=cbar_ax)
     cb.ax.tick_params(left=False, right=True)
-    cb.ax.set_ylabel('RMSD (Å)')
+    if surface.startswith('RMSD'):
+        cb.ax.set_ylabel('RMSD (Å)')
+    else:
+        cb.ax.set_ylabel(surface)
 
     if fname is not None:
         plt.savefig(fname, **kwargs)
