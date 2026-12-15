@@ -13,6 +13,12 @@
 
 
 from .foldingnet import AutoEncoder as Foldingnet_AutoEncoder
-from .distance_matrix_ae import DistanceMatrix_AE
+from .conv_dm_ae import ConvDM_AE, DistanceMatrix_AE
+from .dmae import DMAE
 
-__all__ = ["Foldingnet_AutoEncoder", "DistanceMatrix_AE"]
+__all__ = [
+    "Foldingnet_AutoEncoder",
+    "DMAE",
+    "ConvDM_AE",
+    "DistanceMatrix_AE",  # deprecated alias of ConvDM_AE
+]

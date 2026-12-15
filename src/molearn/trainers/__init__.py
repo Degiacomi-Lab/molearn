@@ -16,6 +16,7 @@ import warnings
 
 from .trainer import FitResult, Trainer, TrainerProgress, TrainingFailure
 from .torch_physics_trainer import Torch_Physics_Trainer
+from .dmae_trainer import DMAE_Trainer, DMAE_Trainer_Config
 
 
 class RaiseErrorOnInit:
@@ -29,12 +30,14 @@ except ImportError as e:
     OpenMM_Physics_Trainer = RaiseErrorOnInit
     OpenMM_Physics_Trainer.module = "OpenMM or openmmtorchplugin are not installed"
 try:
-    from .distance_matrix_ae_trainer import (DistanceMatrix_AE_Trainer,
-                                             DistanceMatrix_AE_Trainer_Config)
+    from .conv_dm_ae_trainer import (ConvDM_AE_Trainer, ConvDM_AE_Trainer_Config,
+                                     DistanceMatrix_AE_Trainer,
+                                     DistanceMatrix_AE_Trainer_Config)
 except ImportError as e:
-    warnings.warn(f"{e}. DistanceMatrix_AE_Trainer requires OpenMM for its physics term.")
-    DistanceMatrix_AE_Trainer = RaiseErrorOnInit
-    DistanceMatrix_AE_Trainer.module = "OpenMM is not installed"
+    warnings.warn(f"{e}. ConvDM_AE_Trainer requires OpenMM for its physics term.")
+    ConvDM_AE_Trainer = RaiseErrorOnInit
+    ConvDM_AE_Trainer.module = "OpenMM is not installed"
+    DistanceMatrix_AE_Trainer = ConvDM_AE_Trainer
 
 try:
     from .sinkhorn_trainer import Sinkhorn_Trainer
@@ -49,8 +52,13 @@ __all__ = [
     "FitResult",
     "TrainingFailure",
     "Torch_Physics_Trainer",
+    "DMAE_Trainer",
+    "DMAE_Trainer_Config",
     "OpenMM_Physics_Trainer",
     "Sinkhorn_Trainer",
+    "ConvDM_AE_Trainer",
+    "ConvDM_AE_Trainer_Config",
+    # deprecated aliases of ConvDM_AE_Trainer and ConvDM_AE_Trainer_Config
     "DistanceMatrix_AE_Trainer",
     "DistanceMatrix_AE_Trainer_Config",
 ]

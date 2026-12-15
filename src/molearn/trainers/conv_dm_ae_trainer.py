@@ -1,7 +1,11 @@
-import torch
-from .trainer import Trainer
+"""Trainer for :class:`molearn.models.ConvDM_AE`, formerly ``DistanceMatrix_AE_Trainer``."""
 import os
+import warnings
 from dataclasses import dataclass
+
+import torch
+
+from .trainer import Trainer
 from molearn.loss_functions import openmm_energy
 
 soft_xml_script = """\
@@ -25,7 +29,7 @@ for a1, a2 in exclusions:
 """
 
 @dataclass
-class DistanceMatrix_AE_Trainer_Config:
+class ConvDM_AE_Trainer_Config:
     dm_weight: float = 1.0
     local_k: int = 4
     local_weight: float = 0.9
@@ -42,12 +46,12 @@ class DistanceMatrix_AE_Trainer_Config:
     physics_inter_weight: float = 0.0
 
 
-class DistanceMatrix_AE_Trainer(Trainer):
-    """Trainer for :class:`molearn.models.DistanceMatrix_AE`.
+class ConvDM_AE_Trainer(Trainer):
+    """Trainer for :class:`molearn.models.ConvDM_AE`.
 
     :param dm_dim: number of atoms, i.e. the distance-matrix side length.
     :param device: torch device.
-    :param config: :class:`DistanceMatrix_AE_Trainer_Config` holding the loss weights.
+    :param config: :class:`ConvDM_AE_Trainer_Config` holding the loss weights.
     :param detect_anomaly: run the training step under
         ``torch.autograd.detect_anomaly``. Useful when debugging NaNs, but it roughly
         doubles the step time, so it is off by default.
@@ -325,12 +329,35 @@ class DistanceMatrix_AE_Trainer(Trainer):
         return W.unsqueeze(0).unsqueeze(0)              # [1, 1, n, n]
 
     def update_hyperparameters(self, **kwargs):
+        """Set loss weights or other trainer attributes and start a new training stage.
+
+        The distance weight matrix is rebuilt, and the best-loss tracking restarts, since
+        losses with different weights are not comparable.
+        """
         for key, value in kwargs.items():
             if hasattr(self, key):
                 setattr(self, key, value)
             else:
                 raise ValueError(f"Trainer has no attribute {key}")
         self.W = self._get_weight_matrix()
-        self.best = None
-        self._converge_counter = 0
-        self.has_converged = False
+        self._reset_progress()
+
+
+@dataclass
+class DistanceMatrix_AE_Trainer_Config(ConvDM_AE_Trainer_Config):
+    """Deprecated alias of :class:`ConvDM_AE_Trainer_Config`."""
+
+    def __post_init__(self):
+        warnings.warn("DistanceMatrix_AE_Trainer_Config has been renamed "
+                      "ConvDM_AE_Trainer_Config; the old name will be removed in a future "
+                      "release.", DeprecationWarning, stacklevel=3)
+
+
+class DistanceMatrix_AE_Trainer(ConvDM_AE_Trainer):
+    """Deprecated alias of :class:`ConvDM_AE_Trainer`."""
+
+    def __init__(self, *args, **kwargs):
+        warnings.warn("DistanceMatrix_AE_Trainer has been renamed ConvDM_AE_Trainer; the "
+                      "old name will be removed in a future release.", DeprecationWarning,
+                      stacklevel=2)
+        super().__init__(*args, **kwargs)

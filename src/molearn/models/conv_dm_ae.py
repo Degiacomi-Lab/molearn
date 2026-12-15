@@ -1,4 +1,7 @@
-"""2-D convolutional autoencoder over the inter-atomic distance matrix.
+"""ConvDM_AE: 2-D convolutional autoencoder over the inter-atomic distance matrix.
+
+This is the convolutional predecessor of :class:`molearn.models.DMAE`. It was named
+``DistanceMatrix_AE``; that name remains as a deprecated alias.
 
 The encoder consumes a distance matrix and the decoder emits Cartesian coordinates, so
 the model is invariant to rotation and translation by construction.
@@ -7,6 +10,8 @@ A distance matrix is symmetric with a zero diagonal, so only ``n(n-1)/2`` of its
 entries are independent. ``fold_symmetric`` packs it losslessly into two half-size
 channels.
 """
+import warnings
+
 import torch
 from torch import nn
 
@@ -74,7 +79,7 @@ class Decoder(nn.Module):
         return self.convs(h)                 # [B, 3, n_atoms]
 
 
-class DistanceMatrix_AE(nn.Module):
+class ConvDM_AE(nn.Module):
     """Distance-matrix encoder paired with a Cartesian-coordinate decoder.
 
     :param dm_dim: number of atoms, i.e. the side length of the distance matrix.
@@ -184,3 +189,12 @@ class DistanceMatrix_AE(nn.Module):
 
     def forward(self, x):
         return self.decode(self.encode(x))
+
+
+class DistanceMatrix_AE(ConvDM_AE):
+    """Deprecated alias of :class:`ConvDM_AE`."""
+
+    def __init__(self, *args, **kwargs):
+        warnings.warn("DistanceMatrix_AE has been renamed ConvDM_AE; the old name will be "
+                      "removed in a future release.", DeprecationWarning, stacklevel=2)
+        super().__init__(*args, **kwargs)
